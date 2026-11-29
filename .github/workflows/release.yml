@@ -35,6 +35,19 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: 校验版本标签
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CONFIG_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          if [[ "$TAG_VERSION" != "$CONFIG_VERSION" || "$TAG_VERSION" != "$PACKAGE_VERSION" ]]; then
+            echo "::error::版本标签 $GITHUB_REF_NAME 与 tauri.conf.json ($CONFIG_VERSION) 或 package.json ($PACKAGE_VERSION) 不一致"
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -251,66 +264,28 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
-  # ================= macOS：Universal（Apple Silicon + Intel）dmg =================
+  # ================= macOS：Universal + Apple Silicon + Intel =================
   macos:
-    name: macOS (universal dmg)
+    name: macOS (universal + arm64 + x64)
     needs: [verify]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
+    uses: ./.github/workflows/build-macos.yml
 
-      - name: 版本号对齐 tag
-        id: ver
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            V="${GITHUB_REF_NAME#v}"
-          else
-            V="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          fi
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          node -e "const fs=require('fs');for(const p of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(p));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')}" "$V"
+  # ================= iOS：TrollStore / 自签 IPA =================
+  ios:
+    name: iOS (unsigned IPA)
+    needs: [verify]
+    uses: ./.github/workflows/build-ios.yml
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-          key: macos
-
-      - run: pnpm install --frozen-lockfile
-
-      # 打包目标（app + dmg）取自 src-tauri/tauri.macos.conf.json；未配置开发者证书，产物为 ad-hoc 签名
-      - name: 构建（Universal dmg）
-        run: pnpm tauri build --target universal-apple-darwin
-
-      - name: 收集产物
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts
-          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg \
-             "artifacts/GuoPlay_${{ steps.ver.outputs.version }}_universal.dmg"
-          ls -lh artifacts
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: artifacts/*
-          if-no-files-found: error
+  # ================= Linux：deb + AppImage =================
+  linux:
+    name: Linux (deb + appimage)
+    needs: [verify]
+    uses: ./.github/workflows/build-linux.yml
 
   # ================= 发布 =================
   release:
     name: Publish GitHub Release
-    needs: [windows, android, macos]
+    needs: [windows, android, macos, ios, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -324,8 +299,52 @@ jobs:
       - name: 列出待发布文件
         run: ls -lh artifacts
 
+      - name: 校验全平台产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          windows=(artifacts/*.exe artifacts/*_x64_portable.zip)
+          android=(artifacts/*.apk)
+          mac_dmg=(artifacts/*.dmg)
+          mac_app=(artifacts/*.app.tar.gz)
+          linux_deb=(artifacts/*.deb)
+          linux_appimage=(artifacts/*.AppImage)
+          ios=(artifacts/*.ipa)
+          check_count() {
+            local label="$1" minimum="$2"
+            shift 2
+            local count="$#"
+            if (( count < minimum )); then
+              echo "::error::$label 产物不足：需要至少 $minimum 个，实际 $count 个"
+              exit 1
+            fi
+          }
+          check_count "Windows" 2 "${windows[@]}"
+          check_count "Android" 3 "${android[@]}"
+          check_count "macOS DMG" 3 "${mac_dmg[@]}"
+          check_count "macOS app" 3 "${mac_app[@]}"
+          check_count "Linux deb" 1 "${linux_deb[@]}"
+          check_count "Linux AppImage" 1 "${linux_appimage[@]}"
+          check_count "iOS" 1 "${ios[@]}"
+
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
+          name: GuoPlay ${{ github.ref_name }}
+          body: |
+            ## 全平台安装包
+
+            - **Windows x64**：NSIS 安装包、便携 ZIP。
+            - **Android**：arm64-v8a、armeabi-v7a、x86_64 正式签名 APK。
+            - **macOS**：Universal、Apple Silicon、Intel DMG 与 `.app.tar.gz`；未配置开发者证书，首次打开需按说明处理。
+            - **Linux x64**：deb、AppImage。
+            - **iOS arm64**：未签名 IPA，可通过 TrollStore 或个人证书自签安装。
+
+            GuoPlay 不内置真实站点配置；首次使用请按 README 导入自己的 `source-profile.json`。
           files: artifacts/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: "true"

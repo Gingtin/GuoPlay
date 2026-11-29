@@ -1,11 +1,10 @@
 name: Build Linux
 
 # 在 GitHub 托管的 ubuntu-22.04 runner 上编译 Linux 桌面端安装包（deb + AppImage）。
-# 触发方式：手动（workflow_dispatch）或打 v* 标签时自动构建。
+# 手动构建，或由统一 Release 工作流调用；产物统一上传到同一个版本 Release。
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+  workflow_call:
 
 env:
   CI: "true"
@@ -56,3 +55,4 @@ jobs:
         with:
           name: GuoPlay-linux
           path: artifacts/*
+          if-no-files-found: error
