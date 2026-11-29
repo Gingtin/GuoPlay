@@ -140,18 +140,15 @@ pub fn self_port() -> Option<u16> {
 
 /// 判断指定端口是否属于当前进程的本地媒体代理（含测试期并发隔离端口集合）。
 pub(crate) fn is_self_port(port: u16) -> bool {
-    if self_port() == Some(port) {
-        return true;
-    }
     #[cfg(test)]
     {
-        if let Ok(ports) = TEST_SELF_PORTS.lock() {
-            if ports.contains(&port) {
-                return true;
-            }
-        }
+        self_port() == Some(port)
+            || TEST_SELF_PORTS.lock().is_ok_and(|ports| ports.contains(&port))
     }
-    false
+    #[cfg(not(test))]
+    {
+        self_port() == Some(port)
+    }
 }
 
 /// 将任意日志文本中可能意外混入的当前启动 Token 替换为 `[redacted-token]`。
