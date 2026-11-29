@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "GuoPlay",
+  "version": "1.4.0",
+  "identifier": "io.guoplay.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build && node scripts/sync-android-icons.mjs",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "GuoPlay",
+        "width": 1200,
+        "height": 780,
+        "minWidth": 900,
+        "minHeight": 620,
+        "decorations": false,
+        "transparent": false,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:* guoplay: http://guoplay.localhost https://guoplay.localhost; media-src 'self' blob: http://127.0.0.1:* guoplay: http://guoplay.localhost https://guoplay.localhost; connect-src ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:* guoplay: http://guoplay.localhost https://guoplay.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
+      "devCsp": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:* guoplay: http://guoplay.localhost https://guoplay.localhost; media-src 'self' blob: http://127.0.0.1:* guoplay: http://guoplay.localhost https://guoplay.localhost; connect-src 'self' ws: wss: ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:* guoplay: http://guoplay.localhost https://guoplay.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "deb",
+      "appimage"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "android": {
+      "minSdkVersion": 24
+    },
+    "iOS": {
+      "developmentTeam": "ABCDE12345"
+    }
+  }
+}

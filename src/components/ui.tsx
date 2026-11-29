@@ -1,0 +1,302 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { cover } from "../api";
+import { useStore, useStoreFields } from "../store";
+import { pushBackHandler } from "../back";
+import { ICheck, IClose, IHeartF, ISparkF, IStarF } from "../icons";
+
+/* ——— 头像 ——— */
+export function Avatar({ hue = 250, icon, name, size = 40, ring = false, className = "" }: {
+  hue?: number; icon?: React.ReactNode; name?: string; size?: number; ring?: boolean; className?: string;
+}) {
+  const inner = (
+    <div className="w-full h-full rounded-full flex items-center justify-center overflow-hidden font-semibold"
+      style={{ background: `hsl(${hue} 22% 30%)`, color: `hsl(${hue} 70% 88%)` }}>
+      {icon ?? <span style={{ fontSize: size * 0.42 }} className="leading-none">{(name || "H").replace(/^@/, "")[0].toUpperCase()}</span>}
+    </div>
+  );
+  return (
+    <div className={`shrink-0 ${className}`} style={{ width: size, height: size }}>
+      {ring ? <div className="w-full h-full rounded-full p-[2px] bg-primary"><div className="w-full h-full rounded-full bg-bg p-[2px]">{inner}</div></div> : inner}
+    </div>
+  );
+}
+
+/* ——— 底部弹层（Portal 到 body，脱离外层裁剪与层叠限制） ——— */
+export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }: { open: boolean; onClose: () => void; children: React.ReactNode; z?: string; rotated?: boolean }) {
+  const platform = useStore((s) => s.platform);
+  const [render, setRender] = useState(open);
+  useEffect(() => {
+    if (open) setRender(true);
+    else { const t = window.setTimeout(() => setRender(false), 230); return () => window.clearTimeout(t); }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    return pushBackHandler(() => {
+      onClose();
+      return true;
+    });
+  }, [open, onClose]);
+
+  if (!render) return null;
+  const node = (
+    <div className={`${rotated ? "sheet-rotated" : "fixed inset-0"} ${z} plat-${platform}`}>
+      <div className={`absolute inset-0 bg-black/55 ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
+      <div className={`absolute bottom-0 inset-x-0 bg-s1 border-t border-line elev-3 overflow-hidden ${open ? "a-sheet" : "a-sheet-out"}`}
+        style={{ paddingBottom: rotated ? 0 : "var(--sab, 0px)", maxHeight: rotated ? "86dvw" : "88dvh", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
+        <div className="pt-3 pb-1 flex justify-center"><div className="w-8 h-1 rounded-full" style={{ background: "var(--p-dim-70)" }} /></div>
+        {children}
+      </div>
+    </div>
+  );
+  return typeof document !== "undefined" ? createPortal(node, document.body) : node;
+}
+
+/* ——— 居中弹窗 ——— */
+export function Modal({ open, onClose, children, width = 340 }: { open: boolean; onClose: () => void; children: React.ReactNode; width?: number }) {
+  const [render, setRender] = useState(open);
+  useEffect(() => {
+    if (open) setRender(true);
+    else { const t = window.setTimeout(() => setRender(false), 200); return () => window.clearTimeout(t); }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    return pushBackHandler(() => {
+      onClose();
+      return true;
+    });
+  }, [open, onClose]);
+
+  if (!render) return null;
+  return (
+    <div className="absolute inset-0 z-[55] flex items-center justify-center p-6">
+      <div className={`absolute inset-0 bg-black/65 backdrop-blur-sm ${open ? "a-fade" : "opacity-0 transition-opacity"}`} onClick={onClose} />
+      <div className={`relative bg-s2 border border-line rounded-(--r-lg) elev-3 ${open ? "a-scale-in" : "opacity-0 scale-90 transition-all"}`} style={{ width, maxWidth: "100%" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ——— 开关 ——— */
+export function Toggle({ on, onChange, label, disabled = false }: { on: boolean; onChange: (b: boolean) => void; label?: string; disabled?: boolean }) {
+  return (
+    <button disabled={disabled} onClick={() => onChange(!on)} aria-pressed={on} aria-label={label}
+      className={`relative w-[46px] h-[26px] rounded-full transition-colors duration-200 disabled:opacity-50 disabled:cursor-wait ${on ? "bg-primary" : "bg-s4"}`}>
+      <span className={`absolute top-[3px] w-5 h-5 rounded-full elev-1 transition-all duration-200 ${on ? "left-[23px] bg-on-primary" : "left-[3px] bg-mut"}`} />
+    </button>
+  );
+}
+
+/* ——— 空状态 ——— */
+export function Empty({ icon, title, sub, action, onAction }: {
+  icon: React.ReactNode; title: string; sub?: string; action?: string; onAction?: () => void;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 px-8 text-center a-rise">
+      <div className="w-16 h-16 rounded-(--r-md) tonal flex items-center justify-center mb-4">{icon}</div>
+      <div className="text-[15px] font-semibold text-on-90">{title}</div>
+      {sub && <div className="text-xs text-mut mt-1.5 leading-relaxed">{sub}</div>}
+      {action && (
+        <button onClick={onAction} className="mt-5 px-6 h-10 rounded-(--r-ctl) bg-primary text-on-primary text-[13px] font-bold pressable">{action}</button>
+      )}
+    </div>
+  );
+}
+
+/* ——— 键帽 ——— */
+export function Kbd({ children }: { children: React.ReactNode }) {
+  return <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-(--r-ctl) bg-s4 text-[11px] font-semibold text-on-85 elev-1">{children}</span>;
+}
+
+/* ——— Toast ——— */
+export function ToastHost() {
+  const { toasts } = useStoreFields("toasts");
+  return (
+    <div className="absolute inset-x-0 z-[80] flex flex-col items-center gap-2 pointer-events-none px-6" style={{ bottom: "calc(var(--sab, 0px) + 96px)" }}>
+      {toasts.map((t) => (
+        <div key={t.id} className="a-toast pointer-events-auto flex items-center gap-2.5 max-w-full border border-line backdrop-blur-md rounded-(--r-sm) pl-3.5 pr-4 py-2.5 elev-3"
+          style={{ background: "var(--p-s3-95)" }}>
+          {t.icon === "ok" && <ICheck size={16} className="text-mint shrink-0" />}
+          {t.icon === "heart" && <IHeartF size={16} className="text-primary shrink-0" />}
+          {t.icon === "star" && <IStarF size={16} className="text-amber shrink-0" />}
+          {t.icon === "info" && <ISparkF size={15} className="text-primary shrink-0" />}
+          <span className="text-[13px] text-on truncate">{t.msg}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ——— 长按 ——— */
+export function useLongPress(cb: (e: { clientX: number; clientY: number }) => void, ms = 480) {
+  const timer = useRef<number | undefined>(undefined);
+  const resetTimer = useRef<number | undefined>(undefined);
+  const start = useRef({ x: 0, y: 0 });
+  const fired = useRef(false);
+  const clear = () => { window.clearTimeout(timer.current); };
+  const armAutoReset = () => {
+    window.clearTimeout(resetTimer.current);
+    const cleanup = () => {
+      window.removeEventListener("pointerup", onWinUp, true);
+      window.removeEventListener("pointercancel", onWinUp, true);
+    };
+    const onWinUp = () => {
+      cleanup();
+      resetTimer.current = window.setTimeout(() => { fired.current = false; }, 120);
+    };
+    window.addEventListener("pointerup", onWinUp, true);
+    window.addEventListener("pointercancel", onWinUp, true);
+  };
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    window.clearTimeout(resetTimer.current);
+  }, []);
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      window.clearTimeout(resetTimer.current);
+      fired.current = false;
+      start.current = { x: e.clientX, y: e.clientY };
+      const { clientX, clientY } = e;
+      timer.current = window.setTimeout(() => {
+        fired.current = true;
+        armAutoReset();
+        cb({ clientX, clientY });
+      }, ms);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      if (Math.abs(e.clientX - start.current.x) > 10 || Math.abs(e.clientY - start.current.y) > 10) clear();
+    },
+    onPointerUp: clear,
+    onPointerCancel: () => { clear(); fired.current = false; },
+    onPointerLeave: clear,
+    onClickCapture: (e: React.MouseEvent) => { if (fired.current) { e.stopPropagation(); e.preventDefault(); fired.current = false; } },
+    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); cb({ clientX: e.clientX, clientY: e.clientY }); },
+  };
+}
+
+/* ——— 关闭按钮 ——— */
+export function CloseBtn({ onClick }: { onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="w-8 h-8 rounded-full flex items-center justify-center text-mut pressable hover:text-on"
+      style={{ background: "var(--p-s3-80)" }}>
+      <IClose size={16} />
+    </button>
+  );
+}
+
+/* ——— 图片（骨架 + 渐显，自动走本地解密代理，换源/代理就绪自动重置；已缓存命中立即显影） ——— */
+export function Img({ src, alt = "", className = "", eager = false, raw = false }: {
+  src: string; alt?: string; className?: string; eager?: boolean; raw?: boolean;
+}) {
+  const mediaBase = useStore((s) => s.mediaBase);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [ok, setOk] = useState(false);
+  const [err, setErr] = useState(false);
+  const url = raw ? src : (mediaBase ? cover(src) : "");
+  const waitingProxy = !raw && !!src && !mediaBase;
+
+  useLayoutEffect(() => {
+    setErr(!src);
+    const el = imgRef.current;
+    if (el && url && el.complete && el.naturalWidth > 0) {
+      setOk(true);
+    } else {
+      setOk(false);
+    }
+  }, [url, src]);
+
+  return (
+    <div className={`absolute inset-0 overflow-hidden ${className}`}>
+      {!ok && (!err || waitingProxy) && <div className="absolute inset-0 shimmer" />}
+      {err && !waitingProxy && (
+        <div className="absolute inset-0 bg-s3 flex items-center justify-center text-dim text-[10px]">
+          暂无封面
+        </div>
+      )}
+      {url && (
+        <img ref={imgRef} src={url} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" onLoad={() => setOk(true)} onError={() => setErr(true)}
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${ok ? "opacity-100" : "opacity-0"}`} draggable={false} />
+      )}
+    </div>
+  );
+}
+/* ——— 右侧停靠面板（桌面评论/选集） ——— */
+export function DockPanel({ open, onClose, children, width = 372 }: {
+  open: boolean; onClose: () => void; children: React.ReactNode; width?: number;
+}) {
+  const [render, setRender] = useState(open);
+  useEffect(() => {
+    if (open) setRender(true);
+    else { const t = window.setTimeout(() => setRender(false), 230); return () => window.clearTimeout(t); }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    return pushBackHandler(() => {
+      onClose();
+      return true;
+    });
+  }, [open, onClose]);
+
+  if (!render) return null;
+  return (
+    <div className="absolute inset-0 z-40 pointer-events-none">
+      <div className={`absolute inset-0 bg-black/35 pointer-events-auto ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
+      <div className={`desktop-dock absolute right-0 top-0 bottom-0 pointer-events-auto flex flex-col ${open ? "a-panel-in" : "a-panel-out"}`}
+        role="dialog" aria-label="侧边面板" style={{ width, maxWidth: "88%" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ——— 图片放大预览 Lightbox（供正文与吃瓜详情复用） ——— */
+export function ImageLightbox({ src, alt = "", onClose }: { src: string | null; alt?: string; onClose: () => void }) {
+  const platform = useStore((s) => s.platform);
+  useEffect(() => {
+    if (!src) return undefined;
+    const unregBack = pushBackHandler(() => {
+      onClose();
+      return true;
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      unregBack();
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [src, onClose]);
+
+  if (!src) return null;
+  const node = (
+    <div
+      role="dialog"
+      aria-label="图片预览"
+      onClick={onClose}
+      className={`fixed inset-0 z-[90] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 a-fade plat-${platform}`}
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="关闭图片预览"
+        className="absolute right-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white pressable"
+        style={{ top: "calc(var(--sat, 0px) + 12px)" }}
+      >
+        <IClose size={18} />
+      </button>
+      <img
+        src={src}
+        alt={alt}
+        onClick={(e) => e.stopPropagation()}
+        className="max-w-full max-h-[88dvh] object-contain rounded-xl shadow-2xl a-scale-in select-none"
+        draggable={false}
+      />
+    </div>
+  );
+  return typeof document !== "undefined" ? createPortal(node, document.body) : node;
+}

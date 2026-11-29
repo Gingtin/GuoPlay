@@ -1,0 +1,926 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { api, APP_VERSION, hostOf, logLine, platform, type CacheStats, type UpdateInfo } from "../api";
+import { useStore } from "../store";
+import { Modal, Toggle } from "../components/ui";
+import SpaceSwitchModal from "../components/SpaceSwitchModal";
+import LinePicker from "../components/LinePicker";
+import { copyPlaybackLog, initPlaybackLog, setPlaybackLog, usePlaybackLog } from "../playbackDiagnostics";
+import { IBack, IBoltF, IBroom, ICheck, IChevR, IClock, IDownload, IGrid, IInfo, ILink, ILockF, IMoon, IPlayF, IRefresh, ISettings, IStarF, ISun, IVolMute } from "../icons";
+
+function fmtBytes(bytes: number): string {
+  const b = Math.max(0, Number(bytes) || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/* 独立设置页：线路 / 外观 / 播放 / 本地数据 / 清理缓存 / 网络诊断 / 关于 */
+export default function Settings({ onBack, wide }: { onBack: () => void; wide: boolean }) {
+  const {
+    theme, setTheme, favs, history, muteOnStartup, setMuteOnStartup, homeMode, setHomeMode,
+    strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity, toast,
+    autoNext, setAutoNext, screenDim, setScreenDim, sleepTimerMinutes, sleepTimerDeadline, setSleepTimer,
+    exportUserData, importUserData, lineBase, syncActiveLine, playbackRate,
+    sourceProfile, applySourceProfile, activeSpaceId, restPoolAvailable,
+  } = useStore(
+    useShallow((s) => ({
+      theme: s.theme,
+      setTheme: s.setTheme,
+      favs: s.favs,
+      history: s.history,
+      muteOnStartup: s.muteOnStartup,
+      setMuteOnStartup: s.setMuteOnStartup,
+      homeMode: s.homeMode,
+      setHomeMode: s.setHomeMode,
+      strictSecurity: s.strictSecurity,
+      strictSecurityReady: s.strictSecurityReady,
+      securityPending: s.securityPending,
+      cliRelaxed: s.cliRelaxed,
+      setStrictSecurity: s.setStrictSecurity,
+      toast: s.toast,
+      autoNext: s.autoNext,
+      setAutoNext: s.setAutoNext,
+      screenDim: s.screenDim,
+      setScreenDim: s.setScreenDim,
+      sleepTimerMinutes: s.sleepTimerMinutes,
+      sleepTimerDeadline: s.sleepTimerDeadline,
+      setSleepTimer: s.setSleepTimer,
+      exportUserData: s.exportUserData,
+      importUserData: s.importUserData,
+      lineBase: s.lineBase,
+      syncActiveLine: s.syncActiveLine,
+      playbackRate: s.playbackRate,
+      sourceProfile: s.sourceProfile,
+      applySourceProfile: s.applySourceProfile,
+      activeSpaceId: s.activeSpaceId,
+      restPoolAvailable: s.restPoolAvailable,
+    })),
+  );
+
+  const [about, setAbout] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearingScope, setClearingScope] = useState<string | null>(null);
+  const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsErr, setStatsErr] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportJson, setExportJson] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [lineOpen, setLineOpen] = useState(false);
+  const [spaceModal, setSpaceModal] = useState<{ id: string; intent: "switch" | "setpin" } | null>(null);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceText, setSourceText] = useState("");
+  const [sourceFileName, setSourceFileName] = useState("");
+  const [sourceBusy, setSourceBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const playbackLog = usePlaybackLog();
+  const [copyingLog, setCopyingLog] = useState(false);
+  const activeSpace = sourceProfile?.spaces.find((space) => space.id === activeSpaceId);
+
+  const readLine = () => {
+    api.lineState().then((s) => syncActiveLine(s.base, { clearCaches: false })).catch(() => {});
+  };
+  useEffect(readLine, [syncActiveLine]);
+  useEffect(() => { void initPlaybackLog(); }, []);
+
+  const loadCacheStats = async () => {
+    setStatsLoading(true);
+    setStatsErr("");
+    try {
+      const s = await api.cacheStats();
+      setCacheStats(s);
+    } catch (e) {
+      setStatsErr((e as Error).message || "暂无法读取缓存占用");
+    } finally {
+      setStatsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (clearOpen) void loadCacheStats();
+  }, [clearOpen]);
+
+  const runClearScope = async (scope: "all" | "images" | "media" | "logs", label: string) => {
+    if (clearingScope) return;
+    setClearingScope(scope);
+    try {
+      await api.clearCache(scope);
+      await loadCacheStats();
+      toast(`${label}已清理`, "ok");
+    } catch (e) {
+      toast((e as Error).message || "清理失败", "info");
+    } finally {
+      setClearingScope(null);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    const json = exportUserData();
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(json);
+      toast("备份数据已复制到剪贴板", "ok");
+    } catch {
+      setExportJson(json);
+      setExportOpen(true);
+      toast("剪贴板不可用，请在弹窗中复制或下载备份", "info");
+    }
+  };
+
+  const downloadBackupJson = (json: string) => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    const fileName = `guoplay-backup-${y}${m}${d}.json`;
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出 ${fileName}`, "ok");
+  };
+
+  const exportSourceProfile = async () => {
+    setSourceBusy(true);
+    try {
+      const json = await api.sourceProfileExport();
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "source-profile.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("数据源配置已导出，请私密保存", "ok");
+    } catch (e) {
+      toast((e as Error).message || "导出数据源配置失败", "info");
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+  const importSourceProfile = async () => {
+    if (!sourceText.trim()) { toast("请先选择或粘贴数据源配置", "info"); return; }
+    setSourceBusy(true);
+    try {
+      const state = await api.sourceProfileImport(sourceText);
+      applySourceProfile(state, { force: true });
+      setSourceOpen(false);
+      setSourceText("");
+      setSourceFileName("");
+      await readLine();
+      toast("数据源配置已导入", "ok");
+    } catch (e) {
+      toast((e as Error).message || "导入数据源配置失败", "info");
+    } finally {
+      setSourceBusy(false);
+    }
+  };
+
+  const checkUpdate = async () => {
+    setChecking(true);
+    try {
+      const info = await api.checkUpdate();
+      if (info.has_update) setUpdate(info);
+      else toast(`已是最新版本 v${info.current}`, "ok");
+    } catch (e) {
+      toast((e as Error).message || "检查更新失败", "info");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+    <>
+      <div className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</div>
+      <div className="rounded-(--r-md) bg-s1 border border-line divide-y divide-line overflow-hidden">{children}</div>
+    </>
+  );
+
+  return (
+    <div className="absolute inset-0 bg-bg flex flex-col">
+      <div className="shrink-0 relative overflow-hidden bg-s1 border-b border-line" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
+        <div className="absolute inset-0 pointer-events-none" style={{ background: "radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)", opacity: 0.28 }} />
+        <div className="relative px-3 pb-4 max-w-2xl mx-auto w-full">
+          <button onClick={onBack} aria-label="返回" className="w-10 h-10 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={20} /></button>
+          <div className="px-2 mt-1 flex items-end justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center"><ISettings size={20} strokeWidth={1.7} /></span>
+                <span className="text-[22px] font-bold tracking-wide text-on">设置</span>
+              </div>
+              <div className="text-[11px] text-mut mt-1">外观 · 播放 · 本地数据 · 诊断</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 scroll-y px-4 pt-1 pb-10">
+        <div className={wide ? "max-w-[720px] mx-auto" : "max-w-2xl mx-auto"}>
+          <Section title="外观">
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">{theme === "dark" ? <IMoon size={16} /> : <ISun size={16} />}</span>
+              <div className="flex-1">
+                <div className="text-[12.5px] text-on font-medium">深色外观</div>
+                <div className="text-[10.5px] text-mut">暗夜影院碳灰深色与珊瑚红高亮</div>
+              </div>
+              <div className="flex bg-s2 rounded-xl p-0.5 border border-line shrink-0">
+                {([
+                  ["dark", "深色"],
+                  ["light", "浅色"],
+                  ["amoled", "纯黑"],
+                ] as const).map(([value, label]) => (
+                  <button key={value} type="button" onClick={() => setTheme(value)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${theme === value ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Section>
+
+          {platform === "android" && (
+            <Section title="屏幕与显示优化">
+              <div className="px-3.5 py-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-mint" />
+                  <span className="text-[12.5px] font-bold text-on">显示优化与追剧守护已就绪</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 mt-2.5 text-[10.5px]">
+                  <div className="p-2 rounded-lg bg-s2 border border-line">
+                    <div className="text-dim">色彩模式</div>
+                    <div className="font-semibold text-on mt-0.5">暗夜碳灰护眼层次</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-s2 border border-line">
+                    <div className="text-dim">刷新率</div>
+                    <div className="font-semibold text-primary mt-0.5">120Hz LTPO 动态高刷</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-s2 border border-line">
+                    <div className="text-dim">播放守护</div>
+                    <div className="font-semibold text-on mt-0.5">播放常亮与音频焦点联动</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-s2 border border-line">
+                    <div className="text-dim">解码加速</div>
+                    <div className="font-semibold text-amber mt-0.5">硬件多媒体硬解加速</div>
+                  </div>
+                </div>
+
+                <div className="mt-3 pt-3 border-t border-line">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[12px] font-semibold text-on">夜间微光护眼调光</span>
+                    <span className="text-[11px] font-bold text-primary tabular-nums">
+                      {screenDim === 0 ? "原生亮度" : `已压暗 ${Math.round(screenDim * 100)}%`}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-mut mb-2 leading-relaxed">
+                    在系统最低亮度基础上进一步压暗，暗光环境下观看柔和舒适不刺眼。
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="0.65"
+                    step="0.05"
+                    value={screenDim}
+                    onChange={(e) => setScreenDim(parseFloat(e.target.value))}
+                    className="w-full h-1.5 bg-s3 rounded-lg appearance-none cursor-pointer accent-primary"
+                  />
+                </div>
+              </div>
+            </Section>
+          )}
+
+          <Section title="首页与播放">
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IGrid size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">首页展示模式</div>
+                <div className="text-[10.5px] text-mut mt-0.5">
+                  {homeMode === "hall" ? "选剧大厅（海报网格与继续观看）" : "全屏刷剧（上下滑动流式播放）"}
+                </div>
+              </div>
+              <div className="flex bg-s2 rounded-xl p-0.5 border border-line shrink-0">
+                <button
+                  type="button"
+                  onClick={() => { setHomeMode("hall"); toast("已切换为选剧大厅模式", "ok"); }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${homeMode === "hall" ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"}`}
+                >
+                  选剧
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setHomeMode("feed"); toast("已切换为全屏刷剧模式", "ok"); }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${homeMode === "feed" ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"}`}
+                >
+                  刷剧
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IPlayF size={15} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">自动连播下一集</div>
+                <div className="text-[10.5px] text-mut mt-0.5">每集播完后自动切入下一集（当前默认倍速 {playbackRate}x）</div>
+              </div>
+              <Toggle on={autoNext} onChange={setAutoNext} label="自动连播下一集" />
+            </div>
+
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IVolMute size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">启动时静音</div>
+                <div className="text-[10.5px] text-mut">默认开启，每次启动均静音；关闭后记住上次静音状态。下次启动生效。</div>
+              </div>
+              <Toggle on={muteOnStartup} onChange={setMuteOnStartup} label="启动时静音" />
+            </div>
+
+            <div className="flex flex-col gap-2 px-3.5 py-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IClock size={16} /></span>
+                  <div>
+                    <div className="text-[12.5px] text-on font-medium">睡眠定时关闭</div>
+                    <div className="text-[10.5px] text-mut mt-0.5">
+                      {sleepTimerMinutes === null
+                        ? "未开启 · 适合睡前观看，时间到自动暂停播放并省电"
+                        : sleepTimerMinutes === -1
+                          ? "已开启：当前集数播放完毕后自动暂停"
+                          : `已开启：将在约 ${Math.max(1, Math.ceil(((sleepTimerDeadline || 0) - Date.now()) / 60000))} 分钟后暂停`}
+                    </div>
+                  </div>
+                </div>
+                {sleepTimerMinutes !== null && (
+                  <button
+                    type="button"
+                    onClick={() => { setSleepTimer(null); toast("已取消睡眠定时", "ok"); }}
+                    className="px-2.5 py-1 rounded-full text-danger text-[11px] font-semibold pressable shrink-0"
+                    style={{ background: "rgba(251, 113, 133, 0.18)" }}
+                  >
+                    取消定时
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-6 gap-1.5 mt-1">
+                {[
+                  { label: "关闭", val: null },
+                  { label: "15分", val: 15 },
+                  { label: "30分", val: 30 },
+                  { label: "45分", val: 45 },
+                  { label: "60分", val: 60 },
+                  { label: "本集完", val: -1 },
+                ].map((item) => {
+                  const active = sleepTimerMinutes === item.val;
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setSleepTimer(item.val);
+                        toast(item.val ? `已设置睡眠定时：${item.label}` : "已关闭睡眠定时", "ok");
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-semibold transition-all pressable ${
+                        active ? "bg-primary text-on-primary shadow-xs" : "bg-s2 border border-line text-mut hover:text-on"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </Section>
+
+          <Section title="本地数据">
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-amber"><IStarF size={16} /></span>
+              <div className="flex-1">
+                <div className="text-[12.5px] text-on font-medium">追剧收藏</div>
+                <div className="text-[10.5px] text-mut tabular-nums">{favs.length} 部收藏 · {history.length} 条观看记录</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">数据备份与迁移</div>
+                <div className="text-[10.5px] text-mut mt-0.5">导出收藏、进度与跳过规则为 JSON 离线备份，支持文件导入恢复</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => { void handleExportBackup(); }}
+                  className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-primary text-[11px] font-semibold pressable"
+                >
+                  导出备份
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setImportText(""); setImportFileName(""); setImportOpen(true); }}
+                  className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-on text-[11px] font-semibold pressable"
+                >
+                  导入恢复
+                </button>
+              </div>
+            </div>
+            <button onClick={() => setClearOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IBroom size={16} /></span>
+              <div className="flex-1">
+                <div className="text-[12.5px] text-on font-medium">清理缓存</div>
+                <div className="text-[10.5px] text-mut">查看封面 / 视频流 / 日志占用并分级清理</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </button>
+          </Section>
+
+          <Section title="空间与隐私">
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILockF size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">{activeSpace?.name || "默认片库"}</div>
+                <div className="text-[10.5px] text-mut mt-0.5">
+                  {sourceProfile?.configured
+                    ? `${activeSpace?.uiMode === "feed" ? "全屏刷剧" : "选剧大厅"} · ${activeSpace?.theme === "amoled" ? "纯黑主题" : activeSpace?.theme === "light" ? "浅色主题" : "深色主题"}`
+                    : "尚未导入数据源"}
+                </div>
+              </div>
+              <span className="px-2 py-1 rounded-full bg-s2 border border-line text-[10px] font-semibold text-primary">当前空间</span>
+            </div>
+            {sourceProfile?.spaces.map((space) => {
+              const active = space.id === activeSpaceId;
+              return (
+                <button key={space.id} type="button" disabled={!sourceProfile.configured}
+                  onClick={() => setSpaceModal({ id: space.id, intent: space.locked && !space.pinSet ? "setpin" : "switch" })}
+                  className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable hover:bg-s2 disabled:opacity-50">
+                  <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut">
+                    {space.locked ? <ILockF size={14} /> : <IChevR size={14} />}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[12.5px] font-semibold text-on truncate">{space.name}</span>
+                    <span className="block text-[10.5px] text-mut mt-0.5">
+                      {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.locked ? space.pinSet ? "已设置 PIN" : "待设置 PIN" : "无密码锁"}
+                    </span>
+                  </span>
+                  {active ? <ICheck size={16} className="text-primary" /> : (
+                    <span className="text-[10.5px] font-semibold text-primary shrink-0">
+                      {space.locked && !space.pinSet ? "设置 PIN" : space.locked ? "解锁切换" : "切换"}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {!sourceProfile?.spaces.length && (
+              <div className="px-3.5 py-3 text-[11px] text-mut">导入数据源配置后，可在这里管理默认空间与隐私空间。</div>
+            )}
+            <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
+              切换空间会清空播放信息、内容缓存与媒体缓存。收藏、观看进度、跳过规则和搜索记录不会跨空间显示。
+            </div>
+          </Section>
+
+          <Section title="数据源">
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">外部数据源配置</div>
+                <div className="text-[10.5px] text-mut mt-0.5 truncate">
+                  {sourceProfile?.configured
+                    ? `${activeSpace?.name || "默认片库"} · ${activeSpace?.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"}`
+                    : "尚未导入数据源"}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={sourceBusy}
+                  onClick={() => { void exportSourceProfile(); }}
+                  className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-primary text-[11px] font-semibold pressable disabled:opacity-50"
+                >
+                  导出配置
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSourceText(""); setSourceFileName(""); setSourceOpen(true); }}
+                  className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-on text-[11px] font-semibold pressable"
+                >
+                  导入配置
+                </button>
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
+              配置仅保存在本机应用数据目录，不会写入公开仓库；导出文件可能包含站点地址或凭据，请勿分享。
+            </div>
+          </Section>
+
+          <Section title="网络">
+            <button onClick={() => setLineOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IBoltF size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">线路</div>
+                <div className="text-[10.5px] text-mut truncate">{lineBase ? hostOf(lineBase) : sourceProfile?.configured ? "尚未设置线路" : "请先导入数据源"}</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </button>
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILockF size={15} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">严格安全模式</div>
+                <div className="text-[10.5px] text-mut">
+                  {cliRelaxed
+                    ? "已由启动参数 --no-strict 切换为兼容模式；可手动重新开启"
+                    : "默认开启，防上游投毒与内网探测；若导致正文或特殊代理异常可关闭（或用 --no-strict 启动）"}
+                </div>
+              </div>
+              <Toggle
+                on={strictSecurity}
+                disabled={!strictSecurityReady || securityPending}
+                onChange={(on) => {
+                  void setStrictSecurity(on).then(() => {
+                    toast(on ? "已开启严格安全模式" : "已切换为兼容模式（关闭激进清洗与守卫）", "info");
+                  }).catch(() => toast("安全设置保存失败，已保持原模式", "info"));
+                }}
+                label="严格安全模式"
+              />
+            </div>
+            <button onClick={async () => {
+              try {
+                const text = JSON.stringify(await api.netDiag(), null, 2);
+                logLine(`[net_diag] ${text}`);
+                await navigator.clipboard?.writeText(text);
+                toast("网络诊断结果已复制", "ok");
+              } catch (e) {
+                toast((e as Error).message || "诊断失败", "info");
+              }
+            }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <div className="flex-1">
+                <div className="text-[12.5px] text-on font-medium">网络诊断</div>
+                <div className="text-[10.5px] text-mut">检测 DNS / 系统代理 / 官网连通性</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </button>
+          </Section>
+
+          <Section title="播放诊断">
+            <div className="flex items-center gap-3 px-3.5 py-3">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IInfo size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">播放诊断日志</div>
+                <div className="text-[10.5px] text-mut">记录点击、拖动、切页和缓冲过程；复现问题后可关闭并复制日志</div>
+                {playbackLog.error && <div role="alert" className="text-[10.5px] text-danger">{playbackLog.error}</div>}
+              </div>
+              <Toggle label="播放诊断日志" on={playbackLog.enabled} disabled={!playbackLog.ready || playbackLog.pending}
+                onChange={(on) => { void setPlaybackLog(on).then(() => toast(on ? "已开启播放诊断，请复现问题" : "已关闭播放诊断，已有日志保留", "ok")).catch(() => toast("日志设置保存失败，请重试", "info")); }} />
+            </div>
+            <button disabled={!playbackLog.ready || playbackLog.pending || copyingLog} onClick={async () => {
+              setCopyingLog(true);
+              try { await copyPlaybackLog(); toast("播放诊断日志已复制", "ok"); }
+              catch (e) { toast((e as Error).message || "复制日志失败", "info"); }
+              finally { setCopyingLog(false); }
+            }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12.5px] text-on font-medium">{copyingLog ? "正在复制…" : "复制播放诊断日志"}</div>
+                <div className="text-[10.5px] text-mut break-all">{playbackLog.path || "日志仅保存在本机"}</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </button>
+          </Section>
+
+          <Section title="其他">
+            <button onClick={checkUpdate} disabled={checking} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IRefresh size={16} /></span>
+              <div className="flex-1">
+                <div className="text-[12.5px] text-on font-medium">检查更新</div>
+                <div className="text-[10.5px] text-mut">{checking ? "检查中…" : `当前 v${APP_VERSION} · 对比 GitHub Release`}</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </button>
+            <button onClick={() => setAbout(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IInfo size={16} /></span>
+              <div className="flex-1">
+                <div className="text-[12.5px] font-medium text-on">关于 GuoPlay</div>
+                <div className="text-[10.5px] text-mut">版本 {APP_VERSION} · 仅限非商业使用</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </button>
+          </Section>
+
+          <div className="text-center text-[10px] text-dim mt-5">GuoPlay {APP_VERSION} · {platform === "android" ? "Android" : platform === "ios" ? "iOS" : platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows"} 客户端</div>
+        </div>
+      </div>
+
+      <LinePicker open={lineOpen} onClose={() => { setLineOpen(false); readLine(); }} />
+      <SpaceSwitchModal
+        open={!!spaceModal}
+        onClose={() => setSpaceModal(null)}
+        targetId={spaceModal?.id}
+        intent={spaceModal?.intent}
+      />
+
+      {/* 关于弹窗 */}
+      <Modal open={about} onClose={() => setAbout(false)} width={392}>
+        <div className="p-5">
+          <div className="flex items-center gap-3">
+            <span className="w-11 h-11 rounded-(--r-sm) brand-grad flex items-center justify-center text-on-primary text-[17px] font-black">G</span>
+            <div>
+              <div className="text-[16px] font-bold text-on leading-tight">GuoPlay</div>
+              <div className="text-[11px] text-mut mt-0.5">果果播放器 · 第三方客户端 v{APP_VERSION}</div>
+            </div>
+          </div>
+
+          <p className="text-[12px] text-mut leading-relaxed mt-4">
+            基于 Rust + Tauri 2 构建的跨平台客户端，支持 Windows、macOS、Android 与 Linux。
+            采用暗夜影院设计系统，播放器融合极简竖屏信息流与多线路阶梯熔断守护。
+          </p>
+
+          <div className="mt-4 rounded-(--r-sm) bg-s2 border border-line p-3 text-[11px] text-mut leading-relaxed">
+            本项目仅供学习与交流，所有内容均来自上游站点，客户端不存储、不分发任何视频内容。
+            请于 24 小时内删除相关资源，并支持正版。
+          </div>
+
+          <div className="mt-4 divide-y divide-line">
+            <button onClick={() => { navigator.clipboard?.writeText("https://github.com/Gingtin/GuoPlay").then(() => toast("仓库地址已复制", "ok")).catch(() => {}); }}
+              className="w-full flex items-center gap-2 py-2.5 text-left pressable">
+              <ILink size={15} className="text-mut" />
+              <span className="text-[12px] text-on">github.com/Gingtin/GuoPlay</span>
+              <span className="ml-auto text-[10.5px] text-primary">复制</span>
+            </button>
+            <div className="flex items-center gap-2 py-2.5">
+              <IInfo size={15} className="text-mut" />
+              <span className="text-[12px] text-on">PolyForm Noncommercial 1.0.0</span>
+              <span className="ml-auto text-[10.5px] text-mut">仅限非商业</span>
+            </div>
+          </div>
+
+          <button onClick={() => setAbout(false)} className="mt-4 w-full h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12.5px] text-on pressable">知道了</button>
+        </div>
+      </Modal>
+
+      {/* 外部数据源配置导入 */}
+      <Modal open={sourceOpen} onClose={() => setSourceOpen(false)} width={392}>
+        <div className="p-5">
+          <div className="text-[14.5px] font-bold text-on">导入数据源配置</div>
+          <p className="text-[11.5px] text-mut mt-1 leading-relaxed">
+            选择本地 source-profile.json 或粘贴配置内容。导入后会替换当前数据源配置，并清理媒体缓存。
+          </p>
+          <label className="mt-3 flex items-center justify-between px-3 py-2 rounded-xl bg-s1 border border-line cursor-pointer hover:bg-s3 transition-colors">
+            <span className="text-[11.5px] text-on truncate">
+              {sourceFileName ? `已选文件：${sourceFileName}` : "选择本地配置文件 (.json)"}
+            </span>
+            <span className="text-[11px] font-semibold text-primary shrink-0 ml-2">浏览文件</span>
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setSourceFileName(file.name);
+                void file.text().then(setSourceText).catch(() => toast("读取配置文件失败", "info"));
+              }}
+            />
+          </label>
+          <textarea
+            value={sourceText}
+            onChange={(e) => setSourceText(e.target.value)}
+            placeholder='{"schemaVersion":1,"spaces":[...]}'
+            rows={7}
+            className="w-full mt-2.5 p-2.5 rounded-xl bg-s1 border border-line text-[11px] text-on placeholder-dim outline-none font-mono"
+          />
+          <div className="flex gap-2 mt-4">
+            <button onClick={() => setSourceOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">取消</button>
+            <button
+              type="button"
+              disabled={sourceBusy}
+              onClick={() => { void importSourceProfile(); }}
+              className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable disabled:opacity-60"
+            >
+              {sourceBusy ? "处理中…" : "确定导入"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 缓存统计与分级清理 Modal */}
+      <Modal open={clearOpen} onClose={() => setClearOpen(false)} width={360}>
+        <div className="p-5">
+          <div className="flex items-center justify-between">
+            <div className="text-[15px] font-bold text-on">缓存占用与清理</div>
+            <span className="text-[11px] font-semibold text-primary tabular-nums">
+              {statsLoading ? "统计中…" : cacheStats ? `总计 ${fmtBytes(cacheStats.total_bytes)}` : statsErr ? "获取失败" : ""}
+            </span>
+          </div>
+          <p className="text-[11.5px] text-mut leading-relaxed mt-1.5">
+            收藏、观看历史、搜索记录与登录状态不会受影响，可按需分项清理。
+          </p>
+
+          {statsErr && <div className="mt-2 text-[11px] text-danger">{statsErr}</div>}
+
+          <div className="mt-3 rounded-xl bg-s1 border border-line divide-y divide-line">
+            <div className="flex items-center justify-between px-3 py-2.5 gap-2">
+              <div>
+                <div className="text-[12px] font-medium text-on">封面图片缓存</div>
+                <div className="text-[10.5px] text-mut tabular-nums">
+                  {cacheStats ? `${cacheStats.images.count} 张 · ${fmtBytes(cacheStats.images.bytes)}` : statsErr && !statsLoading ? "获取失败" : "读取中…"}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!!clearingScope}
+                onClick={() => { void runClearScope("images", "封面缓存"); }}
+                className="px-2.5 py-1 rounded-lg bg-s3 border border-line text-[11px] font-semibold text-on pressable disabled:opacity-50"
+              >
+                {clearingScope === "images" ? "清理中…" : "清理"}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between px-3 py-2.5 gap-2">
+              <div>
+                <div className="text-[12px] font-medium text-on">视频流与分片缓存</div>
+                <div className="text-[10.5px] text-mut tabular-nums">
+                  {cacheStats ? `${cacheStats.media.count} 项 · ${fmtBytes(cacheStats.media.bytes)}` : statsErr && !statsLoading ? "获取失败" : "读取中…"}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!!clearingScope}
+                onClick={() => { void runClearScope("media", "视频流缓存"); }}
+                className="px-2.5 py-1 rounded-lg bg-s3 border border-line text-[11px] font-semibold text-on pressable disabled:opacity-50"
+              >
+                {clearingScope === "media" ? "清理中…" : "清理"}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between px-3 py-2.5 gap-2">
+              <div>
+                <div className="text-[12px] font-medium text-on">本地诊断日志</div>
+                <div className="text-[10.5px] text-mut tabular-nums">
+                  {cacheStats ? fmtBytes(cacheStats.logs.bytes) : statsErr && !statsLoading ? "获取失败" : "读取中…"}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!!clearingScope}
+                onClick={() => { void runClearScope("logs", "本地日志"); }}
+                className="px-2.5 py-1 rounded-lg bg-s3 border border-line text-[11px] font-semibold text-on pressable disabled:opacity-50"
+              >
+                {clearingScope === "logs" ? "清理中…" : "清理"}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex gap-2 mt-4">
+            <button onClick={() => setClearOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12.5px] text-on pressable">关闭</button>
+            <button
+              disabled={!!clearingScope}
+              onClick={() => { void runClearScope("all", "全部缓存"); }}
+              className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12.5px] font-bold text-on-primary pressable disabled:opacity-60"
+            >
+              {clearingScope === "all" ? "清理中…" : "全部清理"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 导出备份降级弹窗 */}
+      <Modal open={exportOpen} onClose={() => setExportOpen(false)} width={360}>
+        <div className="p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[14.5px] font-bold text-on">离线备份数据</div>
+            <button
+              type="button"
+              aria-label="关闭导出弹窗"
+              onClick={() => setExportOpen(false)}
+              className="w-7 h-7 rounded-full bg-s3 border border-line text-mut hover:text-on flex items-center justify-center pressable"
+            >
+              ×
+            </button>
+          </div>
+          <p className="text-[11.5px] text-mut mt-1 leading-relaxed">
+            可全选下方 JSON 文本复制保存，或直接下载为本地备份文件。
+          </p>
+          <textarea
+            readOnly
+            value={exportJson}
+            rows={6}
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full mt-3 p-2.5 rounded-xl bg-s1 border border-line text-[11px] text-on outline-none font-mono"
+          />
+          <div className="flex gap-2 mt-4">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  if (!navigator.clipboard?.writeText) throw new Error("unavailable");
+                  await navigator.clipboard.writeText(exportJson);
+                  toast("备份数据已复制到剪贴板", "ok");
+                } catch {
+                  toast("请长按文本框全选复制，或点击下载文件", "info");
+                }
+              }}
+              className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable"
+            >
+              重试复制
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadBackupJson(exportJson)}
+              className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary flex items-center justify-center gap-1.5 pressable"
+            >
+              <IDownload size={13} />
+              <span>下载文件</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 导入恢复 Modal（支持粘贴 JSON 与选择 .json 文件） */}
+      <Modal open={importOpen} onClose={() => setImportOpen(false)} width={360}>
+        <div className="p-5">
+          <div className="text-[14.5px] font-bold text-on">导入数据恢复</div>
+          <p className="text-[11.5px] text-mut mt-1 leading-relaxed">
+            粘贴备份 JSON 内容或选择本地 JSON 备份文件，导入时将自动合并去重。
+          </p>
+          <label className="mt-3 flex items-center justify-between px-3 py-2 rounded-xl bg-s1 border border-line cursor-pointer hover:bg-s3 transition-colors">
+            <span className="text-[11.5px] text-on truncate">
+              {importFileName ? `已选文件：${importFileName}` : "选择本地备份文件 (.json)"}
+            </span>
+            <span className="text-[11px] font-semibold text-primary shrink-0 ml-2">浏览文件</span>
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setImportFileName(file.name);
+                void file.text().then((txt) => {
+                  setImportText(txt);
+                }).catch(() => {
+                  toast("读取备份文件失败", "info");
+                });
+              }}
+            />
+          </label>
+          <textarea
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder='粘贴导出的备份内容 {"version":1, "favs":[...], ...}'
+            rows={5}
+            className="w-full mt-2.5 p-2.5 rounded-xl bg-s1 border border-line text-[11px] text-on placeholder-dim outline-none font-mono"
+          />
+          <div className="flex gap-2 mt-4">
+            <button onClick={() => setImportOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">取消</button>
+            <button
+              onClick={() => {
+                if (!importText.trim()) { toast("请先选择或粘贴备份内容", "info"); return; }
+                const res = importUserData(importText);
+                if (res.ok) {
+                  setImportOpen(false);
+                  toast(res.count > 0 ? `成功恢复并合并 ${res.count} 条记录` : "备份中无可新增或更新的记录", res.count > 0 ? "ok" : "info");
+                } else {
+                  toast("备份数据解析失败，请检查格式", "info");
+                }
+              }}
+              className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable"
+            >
+              确定导入
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!update?.has_update} onClose={() => setUpdate(null)} width={392}>
+        <div className="p-5">
+          <div className="text-[15px] font-bold text-on">发现新版本</div>
+          <p className="text-[11.5px] text-mut mt-1.5">
+            v{update?.current} → <b className="text-on">v{update?.latest}</b>
+            {update?.published_at ? ` · ${update.published_at.slice(0, 10)}` : ""}
+          </p>
+          {!!update?.notes && (
+            <div className="mt-3 max-h-[180px] scroll-y rounded-(--r-sm) bg-s1 border border-line p-3 text-[11px] text-mut whitespace-pre-wrap leading-relaxed">{update.notes}</div>
+          )}
+          <div className="flex gap-2 mt-4">
+            <button onClick={() => setUpdate(null)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12.5px] text-on pressable">稍后</button>
+            <button onClick={() => {
+              if (!update) return;
+              api.openUrl(update.url).catch(() => {
+                navigator.clipboard?.writeText(update.url).then(() => toast("下载地址已复制", "ok")).catch(() => {});
+              });
+            }} className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12.5px] font-semibold text-on-primary pressable">前往下载</button>
+          </div>
+          <div className="text-[10px] text-dim mt-2.5 break-all">{update?.url}</div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

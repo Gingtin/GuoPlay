@@ -1,0 +1,53 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+dist/
+dist-ssr/
+test-results/
+src-tauri/target/
+build-apk/
+*.apk
+*.aab
+*.local
+
+# 编辑器 / 系统
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# 签名与密钥（务必不要提交）
+*.keystore
+*.jks
+*.p12
+*.pem
+*.pfx
+*.pk8
+*.der
+*.keystore.b64
+*.jks.b64
+keystore.properties
+key.properties
+signing.properties
+.env
+.env.*
+
+# API
+docs/API.md
+
+# 私有数据源配置（可能包含真实站点与访问凭据）
+/source-profile.json
+/source-profile.local.json
+/source-profile.private.json
+/source-profile.*.json
+!/source-profile.example.json
+
+# Agent instructions (local)
+AGENTS.md
+
+# Screenshots & temporary emulator captures
+screen_*.png

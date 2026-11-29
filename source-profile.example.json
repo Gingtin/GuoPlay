@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "spaces": [
+    {
+      "id": "default",
+      "name": "默认片库",
+      "uiMode": "hall",
+      "theme": "dark",
+      "locked": false,
+      "provider": {
+        "type": "standard-content",
+        "baseUrl": "http://127.0.0.1:8787",
+        "endpoints": {
+          "home": "/api/home",
+          "search": "/api/search",
+          "series": "/api/series/{id}",
+          "play": "/api/episodes/{id}/play"
+        }
+      }
+    },
+    {
+      "id": "private",
+      "name": "隐私空间",
+      "uiMode": "feed",
+      "theme": "amoled",
+      "locked": true,
+      "provider": {
+        "type": "rest-pool",
+        "fixedBases": [
+          "https://line-1.example.com",
+          "https://line-2.example.com"
+        ],
+        "publishPage": "",
+        "trustedAuthOrigins": [
+          "https://line-1.example.com"
+        ],
+        "mediaDecrypt": {
+          "enabled": false,
+          "mode": "none"
+        }
+      }
+    }
+  ]
+}
