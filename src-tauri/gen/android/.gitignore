@@ -17,3 +17,13 @@ key.properties
 
 /.tauri
 /tauri.settings.gradle
+/app/src/main/java/io/guoplay/app/generated/
+/app/src/main/java/io/guoplay/app/Ipc.kt
+/app/src/main/java/io/guoplay/app/Logger.kt
+/app/src/main/java/io/guoplay/app/PermissionHelper.kt
+/app/src/main/java/io/guoplay/app/Rust.kt
+/app/src/main/java/io/guoplay/app/RustWebChromeClient.kt
+/app/src/main/java/io/guoplay/app/RustWebView.kt
+/app/src/main/java/io/guoplay/app/RustWebViewClient.kt
+/app/src/main/java/io/guoplay/app/TauriActivity.kt
+/app/src/main/java/io/guoplay/app/WryActivity.kt
