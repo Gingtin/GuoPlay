@@ -5,9 +5,6 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -41,9 +38,6 @@ class MainActivity : TauriActivity() {
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
   private var lastNetworkHandle: Long? = null
   private var lostSinceLastAvailable: Boolean = false
-  private var audioManager: AudioManager? = null
-  private var audioFocusRequest: Any? = null
-  private var hasAudioFocus: Boolean = false
 
   private external fun nativeRefreshNetwork()
   private external fun nativeTrimMediaCache()
@@ -78,78 +72,6 @@ class MainActivity : TauriActivity() {
     return isDebug && scheme == "http" && uri.port == 1420
   }
 
-  private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-    when (focusChange) {
-      AudioManager.AUDIOFOCUS_LOSS -> {
-        abandonAudioFocusIfHeld()
-        dispatchAudioFocusLost()
-      }
-      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-        hasAudioFocus = false
-        dispatchAudioFocusLost()
-      }
-    }
-  }
-
-  private fun dispatchAudioFocusLost() {
-    currentWebView?.post {
-      val wv = currentWebView ?: return@post
-      if (isTrustedAppOrigin(wv.url)) {
-        wv.evaluateJavascript(
-          "window.dispatchEvent(new CustomEvent('guoplay:audio-focus-lost'));",
-          null
-        )
-      }
-    }
-  }
-
-  private fun requestAudioFocusIfNeeded() {
-    val am = audioManager
-      ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
-      ?: return
-    if (hasAudioFocus) return
-    val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-        .build()
-      val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(attrs)
-        .setOnAudioFocusChangeListener(audioFocusListener)
-        .build()
-      audioFocusRequest = req
-      am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    } else {
-      @Suppress("DEPRECATION")
-      am.requestAudioFocus(
-        audioFocusListener,
-        AudioManager.STREAM_MUSIC,
-        AudioManager.AUDIOFOCUS_GAIN
-      ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    }
-    hasAudioFocus = granted
-  }
-
-  private fun abandonAudioFocusIfHeld() {
-    val am = audioManager ?: return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      (audioFocusRequest as? AudioFocusRequest)?.let {
-        try {
-          am.abandonAudioFocusRequest(it)
-        } catch (_: RuntimeException) {
-        }
-      }
-      audioFocusRequest = null
-    } else {
-      @Suppress("DEPRECATION")
-      try {
-        am.abandonAudioFocus(audioFocusListener)
-      } catch (_: RuntimeException) {
-      }
-    }
-    hasAudioFocus = false
-  }
-
   private inner class AndroidPlaybackBridge(private val webView: WebView) {
     @JavascriptInterface
     fun setKeepScreenOn(keep: Boolean) {
@@ -163,16 +85,9 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    // 系统音频焦点交由 Chromium WebView 原生管理，此处保留兼容性空存根以避免与内部 AudioFocusDelegate 竞态停播
     @JavascriptInterface
-    fun setPlaybackActive(playing: Boolean) {
-      webView.post {
-        if (!isTrustedAppOrigin(webView.url)) return@post
-        if (playing) {
-          requestAudioFocusIfNeeded()
-        } else {
-          abandonAudioFocusIfHeld()
-        }
-      }
+    fun setPlaybackActive(@Suppress("UNUSED_PARAMETER") playing: Boolean) {
     }
   }
 
@@ -417,7 +332,6 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
-    abandonAudioFocusIfHeld()
     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val cm = connectivityManager
     val cb = networkCallback

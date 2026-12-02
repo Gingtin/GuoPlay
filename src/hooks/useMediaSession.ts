@@ -38,12 +38,11 @@ export function useMediaSession(opts: MediaSessionOptions) {
 
   const isPlaying = opts.active && !opts.paused;
 
-  // 1. Android 屏幕常亮 & 音频焦点 + 桌面端 WakeLock 渐进兜底
+  // 1. Android 屏幕常亮 + 桌面端 WakeLock 渐进兜底（音频焦点由 WebView Chromium 原生管理，避免与宿主互抢）
   useEffect(() => {
     const bridge = getAndroidBridge();
     try {
       bridge?.setKeepScreenOn?.(isPlaying);
-      bridge?.setPlaybackActive?.(isPlaying);
     } catch { /* ignore */ }
 
     let disposed = false;
@@ -74,12 +73,11 @@ export function useMediaSession(opts: MediaSessionOptions) {
     };
   }, [isPlaying]);
 
-  // 卸载时确保释放 Android 屏幕常亮与音频焦点
+  // 卸载时确保释放 Android 屏幕常亮
   useEffect(() => () => {
     const bridge = getAndroidBridge();
     try {
       bridge?.setKeepScreenOn?.(false);
-      bridge?.setPlaybackActive?.(false);
     } catch { /* ignore */ }
   }, []);
 

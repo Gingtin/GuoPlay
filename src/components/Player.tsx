@@ -219,7 +219,24 @@ export default function Player({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    const wasPlaying = !video.paused && !video.ended;
+    if (!muted && video.volume <= 0) {
+      video.volume = 0.7;
+    }
     video.muted = muted;
+    if (!muted && wasPlaying && activity.isActive()) {
+      if (video.paused) {
+        activity.play("unmute_resume", true);
+      } else {
+        queueMicrotask(() => {
+          const cur = videoRef.current;
+          if (cur && cur.paused && !cur.ended && activity.isActive()) {
+            activity.play("unmute_resume", true);
+          }
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [muted]);
 
   useEffect(() => {

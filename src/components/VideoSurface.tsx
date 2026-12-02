@@ -142,6 +142,28 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     reloadStartTimeRef.current = null;
   }, [src]);
 
+  const applyMuteState = (m: boolean) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const wasPlaying = !v.paused && !v.ended;
+    if (!m && v.volume <= 0) {
+      v.volume = volume > 0 ? volume : 0.7;
+    }
+    v.muted = m;
+    if (!m && wasPlaying && activity.isActive()) {
+      if (v.paused) {
+        activity.play("unmute_resume", true);
+      } else {
+        queueMicrotask(() => {
+          const cur = videoRef.current;
+          if (cur && cur.paused && !cur.ended && activity.isActive()) {
+            activity.play("unmute_resume", true);
+          }
+        });
+      }
+    }
+  };
+
   useImperativeHandle(ref, () => ({
     el: () => videoRef.current,
     play: () => activity.play("handle"),
@@ -155,7 +177,7 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     seek: (t: number, sourceOrAutoResume: string | boolean = "handle") => safeSeek(t, sourceOrAutoResume),
     trace,
     rate: (r: number) => { const v = videoRef.current; if (v) v.playbackRate = r; },
-    mute: (m: boolean) => { const v = videoRef.current; if (v) v.muted = m; },
+    mute: (m: boolean) => applyMuteState(m),
     volume: (vol: number) => { const v = videoRef.current; if (v) v.volume = vol; },
     reload: () => {
       const v = videoRef.current;
@@ -373,7 +395,8 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, reloadSeq, mediaBase]);
 
-  useEffect(() => { if (videoRef.current) videoRef.current.muted = muted; }, [muted]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { applyMuteState(muted); }, [muted]);
   useEffect(() => { if (videoRef.current) videoRef.current.volume = volume; }, [volume]);
   useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = rate; }, [rate]);
 

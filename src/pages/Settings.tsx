@@ -306,7 +306,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                   </div>
                   <div className="p-2 rounded-lg bg-s2 border border-line">
                     <div className="text-dim">播放守护</div>
-                    <div className="font-semibold text-on mt-0.5">播放常亮与音频焦点联动</div>
+                    <div className="font-semibold text-on mt-0.5">播放常亮与媒体会话联动</div>
                   </div>
                   <div className="p-2 rounded-lg bg-s2 border border-line">
                     <div className="text-dim">解码加速</div>

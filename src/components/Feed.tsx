@@ -680,6 +680,13 @@ export default function Feed({ videoIds, startIndex = 0, title = "", mode, kind 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* 用户手势内同步切换静音，满足 WebKit / Chromium 自动播放解除静音策略 */
+  const toggleMuteSync = () => {
+    const next = !muted;
+    videoRef.current?.mute(next);
+    setMuted(next);
+  };
+
   /* 键盘（用 ref 持有最新回调，避免异步更新 videoIds / curId 后闭包过期） */
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
@@ -694,7 +701,7 @@ export default function Feed({ videoIds, startIndex = 0, title = "", mode, kind 
       case "ArrowRight": e.preventDefault(); videoRef.current?.seek(timeRef.current + 5, "keyboard_shortcut"); break;
       case "f": case "F": toggleFull(); break;
       case "t": case "T": setTheater((v) => !v); break;
-      case "m": case "M": setMuted((v) => !v); break;
+      case "m": case "M": toggleMuteSync(); break;
       case "s": case "S": onFav(); break;
       case "c": case "C": if (restPoolAvailable) setPanel("comments"); break;
       case "e": case "E": setPanel("episodes"); break;
@@ -1660,7 +1667,7 @@ export default function Feed({ videoIds, startIndex = 0, title = "", mode, kind 
           }}
           onSeekInteraction={(phase, input, target, pointerTarget) => videoRef.current?.trace(`seek.input.${phase}`, { input, target, pointer_target: pointerTarget })}
           onRate={(r) => { setRate(r); videoRef.current?.rate(r); }}
-          onMute={() => setMuted((m) => !m)}
+          onMute={toggleMuteSync}
           onVolume={(v) => setVolume(v)}
           onPip={togglePip}
           onLock={lockControls}
@@ -1817,7 +1824,7 @@ export default function Feed({ videoIds, startIndex = 0, title = "", mode, kind 
               <span>播完停</span>
             </button>
           )}
-          <button onClick={() => setMuted(m => !m)} aria-label={muted ? "取消静音" : "静音"}
+          <button onClick={toggleMuteSync} aria-label={muted ? "取消静音" : "静音"}
             className="hg-chip w-9 h-9 rounded-full flex items-center justify-center pressable elev-1">
             {muted ? <IVolMute size={17} /> : <IVol size={17} />}
           </button>

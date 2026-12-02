@@ -344,6 +344,14 @@ try {
 
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: origClipboard });
 
+  // =========================================================================
+  // 5. 静音音量兜底：当 volume === 0 时取消静音自动恢复默认音量 0.7
+  // =========================================================================
+  useStore.getState().setVolume(0);
+  assert(useStore.getState().volume === 0 && useStore.getState().muted === true, "setVolume(0) sets muted=true and volume=0");
+  useStore.getState().setMuted(false);
+  assert(useStore.getState().muted === false && useStore.getState().volume === 0.7, "setMuted(false) restores volume=0.7 when volume===0");
+
   document.querySelector("#results")!.textContent = JSON.stringify({ passed: checks.length, failed: 0, checks });
 } catch (error) {
   document.querySelector("#results")!.textContent = JSON.stringify({

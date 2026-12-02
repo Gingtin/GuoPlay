@@ -528,6 +528,11 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
   muted: resolveInitialMuted(initialPersist),
   setMuted: (v) => set((s) => {
     const muted = typeof v === "function" ? v(s.muted) : v;
+    if (!muted && s.volume <= 0) {
+      const volume = 0.7;
+      savePersist({ muted, volume });
+      return { muted, volume };
+    }
     savePersist({ muted });
     return { muted };
   }),
