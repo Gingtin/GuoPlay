@@ -42,12 +42,13 @@ function TabBar() {
   ];
 
   const overVideo = tab === "home" && homeMode === "feed";
-  const lightBar = !overVideo && theme === "light";
   const barBackground = overVideo
     ? "rgba(0, 0, 0, 0.72)"
-    : lightBar
+    : theme === "light"
       ? "rgba(255, 255, 255, 0.92)"
-      : "rgba(24, 24, 31, 0.88)";
+      : theme === "amoled"
+        ? "rgba(0, 0, 0, 0.92)"
+        : "rgba(24, 24, 31, 0.88)";
 
   return (
     <>
@@ -225,7 +226,7 @@ function AppBody() {
   const stackInset = isMobile ? 0 : 14;
 
   return (
-    <div key={activeSpaceId} className={`absolute inset-0 flex bg-canvas plat-${platform}`}>
+    <div key={activeSpaceId} className="absolute inset-0 flex bg-canvas">
       {!isMobile && <DesktopRail collapsed={collapsed} />}
       <div ref={mainRef} className="relative flex-1 min-w-0 overflow-hidden win-main">
         <div className={vis("home")}><Home active={pageActive && tab === "home"} bottomInset={bottomInset} wide={wide} /></div>
@@ -297,7 +298,7 @@ function ShellInner({ collapsed, theater }: { collapsed: boolean; theater: boole
   const pageActive = stack.length === 0 && !loginOpen && sourceConfigured;
 
   return (
-    <div key={activeSpaceId} className={`absolute inset-0 flex bg-canvas plat-${platform}`}>
+    <div key={activeSpaceId} className="absolute inset-0 flex bg-canvas">
       {!theater && <DesktopRail collapsed={collapsed} />}
       <div ref={mainRef} className={`relative flex-1 min-w-0 overflow-hidden win-main ${theater ? "is-theater-main" : ""}`}>
         <div className={vis("home")}><Home active={pageActive && tab === "home"} bottomInset={14} wide={wide} /></div>
@@ -316,9 +317,8 @@ function ShellInner({ collapsed, theater }: { collapsed: boolean; theater: boole
 
 /* ============ 移动端（无壳） ============ */
 function MobileShell() {
-  const { platform } = useStoreFields("platform");
   return (
-    <div className={`absolute inset-0 flex flex-col bg-canvas plat-${platform}`}>
+    <div className="absolute inset-0 flex flex-col bg-canvas">
       <div className="relative flex-1 min-h-0">
         <AppBody />
       </div>

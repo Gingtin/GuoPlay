@@ -42,12 +42,16 @@ pub fn active_space_id() -> String {
     read_lock(&ACTIVE).clone()
 }
 
-pub fn activate(space_id: &str) {
+pub fn activate(space_id: &str) -> Result<(), String> {
+    if !crate::source_profile::valid_space_id(space_id) {
+        return Err("空间 id 无效".to_string());
+    }
     *write_lock(&ACTIVE) = space_id.to_string();
+    Ok(())
 }
 
 pub fn reset_to_default() {
-    activate(DEFAULT_SPACE);
+    let _ = activate(DEFAULT_SPACE);
 }
 
 pub fn current_space() -> Option<SpaceConfig> {
@@ -93,13 +97,6 @@ pub fn trusted_auth_origins() -> Option<Vec<String>> {
     }
 }
 
-pub fn standard_content_base() -> Option<String> {
-    match current_provider()? {
-        ProviderConfig::StandardContent { base_url, .. } => Some(base_url),
-        ProviderConfig::RestPool { .. } => None,
-    }
-}
-
 pub fn image_decryption_enabled() -> bool {
     match current_provider() {
         Some(ProviderConfig::RestPool { media_decrypt, .. }) => {
@@ -111,6 +108,9 @@ pub fn image_decryption_enabled() -> bool {
 }
 
 pub fn space_dir(space_id: &str) -> Result<PathBuf, String> {
+    if !crate::source_profile::valid_space_id(space_id) {
+        return Err("空间 id 无效".to_string());
+    }
     let root_lock = read_lock(&ROOT);
     let root = root_lock
         .as_ref()
@@ -176,7 +176,10 @@ pub fn validate_switch(space_id: &str, pin: Option<&str>) -> Result<SpaceConfig,
     Ok(space)
 }
 
-pub fn set_pin(space_id: &str, pin: &str) -> Result<(), String> {
+pub fn set_pin(space_id: &str, pin: &str, current_pin: Option<&str>) -> Result<(), String> {
+    if !crate::source_profile::valid_space_id(space_id) {
+        return Err("空间 id 无效".to_string());
+    }
     let profile = crate::source_profile::current_profile()
         .ok_or_else(|| "尚未导入数据源".to_string())?;
     let space = profile
@@ -186,6 +189,12 @@ pub fn set_pin(space_id: &str, pin: &str) -> Result<(), String> {
         .ok_or_else(|| "空间不存在".to_string())?;
     if !space.locked {
         return Err("该空间未启用密码锁".to_string());
+    }
+    if pin_exists(space_id) {
+        let supplied = current_pin.unwrap_or_default();
+        if supplied.is_empty() || !verify_pin_file(space_id, supplied) {
+            return Err("当前空间密码错误".to_string());
+        }
     }
     if !(4..=32).contains(&pin.chars().count())
         || !pin
@@ -258,6 +267,45 @@ fn verify_pin_file(space_id: &str, pin: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) struct TestRuntimeGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev_profile: Option<SourceProfile>,
+    prev_root: Option<PathBuf>,
+    prev_active: String,
+    temp_dir: PathBuf,
+}
+
+#[cfg(test)]
+impl Drop for TestRuntimeGuard {
+    fn drop(&mut self) {
+        crate::line_health::reset_spaces_for_profile_import(&self.temp_dir);
+        crate::net::reset_space_bases_for_profile_import(&self.temp_dir);
+        let _ = crate::source_profile::swap_profile_for_test(self.prev_profile.take());
+        *write_lock(&ROOT) = self.prev_root.take();
+        *write_lock(&ACTIVE) = std::mem::take(&mut self.prev_active);
+        let _ = std::fs::remove_dir_all(&self.temp_dir);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_runtime_guard(temp_dir: PathBuf) -> TestRuntimeGuard {
+    static TEST_RUNTIME_LOCK: Lazy<std::sync::Mutex<()>> = Lazy::new(|| std::sync::Mutex::new(()));
+    let lock = TEST_RUNTIME_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let prev_profile = crate::source_profile::swap_profile_for_test(None);
+    let prev_root = read_lock(&ROOT).clone();
+    let prev_active = read_lock(&ACTIVE).clone();
+    TestRuntimeGuard {
+        _lock: lock,
+        prev_profile,
+        prev_root,
+        prev_active,
+        temp_dir,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -273,5 +321,38 @@ mod tests {
         let mut record = hash_pin("1234", b"0123456789abcdef", PIN_ITERATIONS);
         record.iterations = 1;
         assert!(!verify_pin_record("1234", &record));
+    }
+
+    #[test]
+    fn space_dir_and_activate_reject_traversal_and_pin_requires_current_when_already_set() {
+        assert!(space_dir("../escape").is_err());
+        assert!(space_dir("bad/id").is_err());
+        assert!(activate("../escape").is_err());
+        assert!(activate("").is_err());
+
+        let dir = std::env::temp_dir().join(format!("guoplay-space-pin-{}", std::process::id()));
+        let _guard = test_runtime_guard(dir.clone());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::source_profile::import_json(
+            &dir,
+            include_str!("../../source-profile.example.json"),
+        )
+        .unwrap();
+        bind(&dir);
+
+        // 初次设密允许 current_pin = None
+        set_pin("private", "1234", None).unwrap();
+        assert!(validate_switch("private", Some("1234")).is_ok());
+
+        // 已有密码时，不传或传错 current_pin 必须被拒绝且不覆盖原密码
+        assert!(set_pin("private", "5678", None).is_err());
+        assert!(set_pin("private", "5678", Some("0000")).is_err());
+        assert!(validate_switch("private", Some("1234")).is_ok());
+
+        // 提供正确 current_pin 才允许更新为新密码
+        set_pin("private", "5678", Some("1234")).unwrap();
+        assert!(validate_switch("private", Some("1234")).is_err());
+        assert!(validate_switch("private", Some("5678")).is_ok());
     }
 }

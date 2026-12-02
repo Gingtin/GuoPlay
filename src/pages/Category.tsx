@@ -18,8 +18,8 @@ export const CHANNELS = [
 
 /* ================= 分类总览 ================= */
 export default function Category({ wide, active }: { wide: boolean; active: boolean }) {
-  const { push, getProgress, lineBase, sourceProfileReady, sourceConfigured, restPoolAvailable } = useStore(
-    useShallow((s) => ({ push: s.push, getProgress: s.getProgress, lineBase: s.lineBase, sourceProfileReady: s.sourceProfileReady, sourceConfigured: s.sourceConfigured, restPoolAvailable: s.restPoolAvailable })),
+  const { push, getProgress, lineBase, sourceProfileReady, sourceConfigured, restPoolAvailable, sourceEpoch } = useStore(
+    useShallow((s) => ({ push: s.push, getProgress: s.getProgress, lineBase: s.lineBase, sourceProfileReady: s.sourceProfileReady, sourceConfigured: s.sourceConfigured, restPoolAvailable: s.restPoolAvailable, sourceEpoch: s.sourceEpoch })),
   );
   const lineKey = lineBase || getActiveLineKey();
   const [rows, setRows] = useState<Record<string, VideoCard[]>>({});
@@ -29,6 +29,9 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
   const mounted = useRef(false);
   const started = useRef(false);
   const pending = useRef(new Set<string>());
+  const epochRef = useRef(sourceEpoch);
+  const prevEpochRef = useRef(sourceEpoch);
+  epochRef.current = sourceEpoch;
 
   useEffect(() => {
     mounted.current = true;
@@ -37,32 +40,46 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
 
   const loadPreview = useCallback(async (key: string) => {
     if (pending.current.has(key)) return;
+    const startEpoch = epochRef.current;
     pending.current.add(key);
     setLoading(m => ({ ...m, [key]: true }));
     setErrors(m => ({ ...m, [key]: "" }));
     try {
       if (key === "posts") {
         const result = await api.posts(1, 8);
-        if (mounted.current) setPosts(result?.items || []);
+        if (mounted.current && epochRef.current === startEpoch) setPosts(result?.items || []);
       } else {
         const result = await api.category(key, 1, 8);
-        if (mounted.current) setRows(m => ({ ...m, [key]: result?.items || [] }));
+        if (mounted.current && epochRef.current === startEpoch) setRows(m => ({ ...m, [key]: result?.items || [] }));
       }
     } catch (error) {
-      if (mounted.current) setErrors(m => ({ ...m, [key]: (error as Error).message || "加载失败" }));
+      if (mounted.current && epochRef.current === startEpoch) setErrors(m => ({ ...m, [key]: (error as Error).message || "加载失败" }));
     } finally {
-      pending.current.delete(key);
-      if (mounted.current) setLoading(m => ({ ...m, [key]: false }));
+      if (epochRef.current === startEpoch) {
+        pending.current.delete(key);
+        if (mounted.current) setLoading(m => ({ ...m, [key]: false }));
+      }
     }
   }, []);
 
   useEffect(() => {
-    // 首次打开分类才加载，避免启动时后台频道请求/封面与首页视频竞争网络。
+    if (prevEpochRef.current === sourceEpoch) return;
+    prevEpochRef.current = sourceEpoch;
+    started.current = false;
+    pending.current.clear();
+    setRows({});
+    setPosts([]);
+    setLoading({});
+    setErrors({});
+  }, [sourceEpoch]);
+
+  useEffect(() => {
+    // 首次打开分类或数据源重新导入后才加载，避免启动时后台频道请求/封面与首页视频竞争网络。
     if (!active || !sourceConfigured || started.current) return;
     started.current = true;
     CHANNELS.forEach(c => { void loadPreview(c.cate); });
     if (restPoolAvailable) void loadPreview("posts");
-  }, [active, loadPreview, restPoolAvailable, sourceConfigured]);
+  }, [active, loadPreview, restPoolAvailable, sourceConfigured, sourceEpoch]);
 
   if (sourceProfileReady && !sourceConfigured) {
     return (

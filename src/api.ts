@@ -132,8 +132,8 @@ export const api = {
   sourceProfileImport: (text: string) => call<SourceProfileState>("source_profile_import", { text }),
   spaceSwitch: (spaceId: string, pin?: string) =>
     call<SourceProfileState>("space_switch", { spaceId, pin: pin ?? null }),
-  spaceSetPin: (spaceId: string, pin: string) =>
-    call<SourceProfileState>("space_set_pin", { spaceId, pin }),
+  spaceSetPin: (spaceId: string, pin: string, currentPin?: string) =>
+    call<SourceProfileState>("space_set_pin", { spaceId, pin, currentPin: currentPin ?? null }),
   securitySet: (strict: boolean) => call<boolean>("security_set", { strict }),
   login: (username: string, password: string) =>
     call<{ user: User }>("api_login", { username, password }),

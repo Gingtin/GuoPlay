@@ -31,6 +31,7 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   private var currentWebView: WebView? = null
+  private var lastTrustedUrl: String? = null
   private var hasInsets = false
   private var lastTopDp = 0
   private var lastBottomDp = 0
@@ -327,10 +328,16 @@ class MainActivity : TauriActivity() {
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
           delegate.onPageStarted(view, url, favicon)
+          if (isTrustedAppOrigin(url)) {
+            lastTrustedUrl = url
+          }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
           delegate.onPageFinished(view, url)
+          if (isTrustedAppOrigin(url)) {
+            lastTrustedUrl = url
+          }
           syncInsetsToWeb()
           requestAllInsets()
         }
@@ -357,7 +364,9 @@ class MainActivity : TauriActivity() {
           }
           Log.e("GuoPlay", "WebView render process gone (didCrash=${detail.didCrash()}), recovering")
           safeTrimMediaCache()
-          val targetUrl = view.url?.takeIf { isTrustedAppOrigin(it) } ?: "https://tauri.localhost/"
+          val targetUrl = view.url?.takeIf { isTrustedAppOrigin(it) }
+            ?: lastTrustedUrl
+            ?: "https://tauri.localhost/"
           view.post {
             try {
               view.stopLoading()
@@ -390,6 +399,7 @@ class MainActivity : TauriActivity() {
     super.onTrimMemory(level)
     // TRIM_MEMORY_UI_HIDDEN (20) 普通切后台/亮灭屏保留 WebView HTTP 缓存与 Rust 媒体缓存，避免回退时海报重抓闪黑；
     // 仅在系统内存真正吃紧或深度后台回收时同步清理。
+    @Suppress("DEPRECATION")
     val severeMemoryPressure =
       level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
         level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||

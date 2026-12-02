@@ -54,7 +54,7 @@ const CATEGORY_CHIPS: readonly ChipItem[] = [
 
 /** 首页海报选剧大厅视图 */
 export default function HomeHallView({ wide = false }: { active: boolean; bottomInset: number; wide?: boolean }) {
-  const { setHomeMode, history, getProgress, push, setTab, toast, lineBase } = useStore(
+  const { setHomeMode, history, getProgress, push, setTab, toast, lineBase, sourceEpoch } = useStore(
     useShallow((s) => ({
       setHomeMode: s.setHomeMode,
       history: s.history,
@@ -63,9 +63,11 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
       setTab: s.setTab,
       toast: s.toast,
       lineBase: s.lineBase,
+      sourceEpoch: s.sourceEpoch,
     })),
   );
   const lineKey = lineBase || getActiveLineKey();
+  const loadKey = `${sourceEpoch}|${lineBase}`;
 
   const [hotVideos, setHotVideos] = useState<VideoCard[]>([]);
   const [discoverVideos, setDiscoverVideos] = useState<VideoCard[]>([]);
@@ -78,10 +80,11 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
   const [lastWatchedDetail, setLastWatchedDetail] = useState<Detail | null>(null);
   const [hallLoading, setHallLoading] = useState(true);
   const [hallError, setHallError] = useState<string | null>(null);
-  const hallLoadedRef = useRef(false);
+  const lastLoadKeyRef = useRef<string | null>(null);
+  const loadKeyRef = useRef(loadKey);
+  loadKeyRef.current = loadKey;
   const categoryReqRef = useRef(0);
   const hallInitSeqRef = useRef(0);
-  const prevLineBaseRef = useRef(lineBase);
 
   const latestWatch = history.length > 0 ? history[0] : null;
 
@@ -101,6 +104,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
 
   const initHall = useCallback(async (force = false) => {
     const seq = ++hallInitSeqRef.current;
+    const startKey = loadKeyRef.current;
     setHallLoading(true);
     setHallError(null);
     let lastErr = "";
@@ -111,7 +115,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         lastErr = (e as Error)?.message || "榜单加载失败";
         return null;
       });
-      if (seq !== hallInitSeqRef.current) return;
+      if (seq !== hallInitSeqRef.current || loadKeyRef.current !== startKey) return;
       if (rankItems?.length) {
         hotList = rankItems.map(rankItemToVideoCard);
         setHotVideos(hotList);
@@ -120,7 +124,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
           lastErr = (e as Error)?.message || lastErr || "热播加载失败";
           return null;
         });
-        if (seq !== hallInitSeqRef.current) return;
+        if (seq !== hallInitSeqRef.current || loadKeyRef.current !== startKey) return;
         if (feedRes?.items?.length) {
           hotList = feedRes.items;
           setHotVideos(hotList);
@@ -132,7 +136,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         lastErr = (e as Error)?.message || lastErr || "列表加载失败";
         return null;
       });
-      if (seq !== hallInitSeqRef.current) return;
+      if (seq !== hallInitSeqRef.current || loadKeyRef.current !== startKey) return;
       if (discRes?.items?.length) {
         discList = discRes.items;
         setDiscoverVideos(discList);
@@ -143,31 +147,31 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         setHallError(lastErr || "暂未获取到短剧内容，请检查网络或切换线路");
       }
     } catch (e) {
-      if (seq === hallInitSeqRef.current) {
+      if (seq === hallInitSeqRef.current && loadKeyRef.current === startKey) {
         setHallError((e as Error)?.message || "加载失败，请重试");
       }
     } finally {
-      if (seq === hallInitSeqRef.current) {
+      if (seq === hallInitSeqRef.current && loadKeyRef.current === startKey) {
         setHallLoading(false);
       }
     }
   }, [lineKey]);
 
   useEffect(() => {
-    if (!hallLoadedRef.current) {
-      hallLoadedRef.current = true;
-      void initHall(false);
-    }
-  }, [initHall]);
-
-  useEffect(() => {
-    const prev = prevLineBaseRef.current;
-    prevLineBaseRef.current = lineBase;
-    if (prev && lineBase && prev !== lineBase) {
+    if (lastLoadKeyRef.current === loadKey) return;
+    const isInitial = lastLoadKeyRef.current === null;
+    lastLoadKeyRef.current = loadKey;
+    if (!isInitial) {
+      categoryReqRef.current++;
       setActiveCategory("all");
-      void initHall(true);
+      setCategoryLoading(false);
+      setHotVideos([]);
+      setDiscoverVideos([]);
+      setLastWatchedDetail(null);
+      setHeroDismissed(false);
     }
-  }, [lineBase, initHall]);
+    void initHall(!isInitial);
+  }, [loadKey, initHall]);
 
   const handleSelectCategory = useCallback(async (chip: ChipItem) => {
     if (activeCategory === chip.id && chip.id !== "all") return;

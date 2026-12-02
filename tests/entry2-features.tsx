@@ -184,6 +184,7 @@ try {
   queryClient.clear();
   const manyIds = Array.from({ length: 16 }, (_, i) => i + 1);
   useStore.setState({
+    sourceConfigured: true,
     favs: manyIds,
     history: manyIds.map((id, i) => ({
       id,

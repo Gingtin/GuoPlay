@@ -24,7 +24,6 @@ export function Avatar({ hue = 250, icon, name, size = 40, ring = false, classNa
 
 /* ——— 底部弹层（Portal 到 body，脱离外层裁剪与层叠限制） ——— */
 export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }: { open: boolean; onClose: () => void; children: React.ReactNode; z?: string; rotated?: boolean }) {
-  const platform = useStore((s) => s.platform);
   const [render, setRender] = useState(open);
   useEffect(() => {
     if (open) setRender(true);
@@ -41,7 +40,7 @@ export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }
 
   if (!render) return null;
   const node = (
-    <div className={`${rotated ? "sheet-rotated" : "fixed inset-0"} ${z} plat-${platform}`}>
+    <div className={`${rotated ? "sheet-rotated" : "fixed inset-0"} ${z}`}>
       <div className={`absolute inset-0 bg-black/55 ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
       <div className={`absolute bottom-0 inset-x-0 bg-s1 border-t border-line elev-3 overflow-hidden ${open ? "a-sheet" : "a-sheet-out"}`}
         style={{ paddingBottom: rotated ? 0 : "var(--sab, 0px)", maxHeight: rotated ? "86dvw" : "88dvh", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
@@ -255,7 +254,6 @@ export function DockPanel({ open, onClose, children, width = 372 }: {
 
 /* ——— 图片放大预览 Lightbox（供正文与吃瓜详情复用） ——— */
 export function ImageLightbox({ src, alt = "", onClose }: { src: string | null; alt?: string; onClose: () => void }) {
-  const platform = useStore((s) => s.platform);
   useEffect(() => {
     if (!src) return undefined;
     const unregBack = pushBackHandler(() => {
@@ -278,7 +276,7 @@ export function ImageLightbox({ src, alt = "", onClose }: { src: string | null; 
       role="dialog"
       aria-label="图片预览"
       onClick={onClose}
-      className={`fixed inset-0 z-[90] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 a-fade plat-${platform}`}
+      className="fixed inset-0 z-[90] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 a-fade"
     >
       <button
         type="button"

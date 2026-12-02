@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { api, APP_VERSION, hostOf, logLine, platform, type CacheStats, type UpdateInfo } from "../api";
+import { api, APP_VERSION, hostOf, logLine, platform, type CacheStats, type SourceProfileSpace, type UpdateInfo } from "../api";
 import { useStore } from "../store";
 import { Modal, Toggle } from "../components/ui";
 import SpaceSwitchModal from "../components/SpaceSwitchModal";
@@ -22,7 +22,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
     strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity, toast,
     autoNext, setAutoNext, screenDim, setScreenDim, sleepTimerMinutes, sleepTimerDeadline, setSleepTimer,
     exportUserData, importUserData, lineBase, syncActiveLine, playbackRate,
-    sourceProfile, applySourceProfile, activeSpaceId, restPoolAvailable,
+    sourceProfile, importSourceProfile: importProfileAction, setSpacePin, activeSpaceId,
   } = useStore(
     useShallow((s) => ({
       theme: s.theme,
@@ -52,9 +52,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
       syncActiveLine: s.syncActiveLine,
       playbackRate: s.playbackRate,
       sourceProfile: s.sourceProfile,
-      applySourceProfile: s.applySourceProfile,
+      importSourceProfile: s.importSourceProfile,
+      setSpacePin: s.setSpacePin,
       activeSpaceId: s.activeSpaceId,
-      restPoolAvailable: s.restPoolAvailable,
     })),
   );
 
@@ -71,6 +71,12 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
   const [importFileName, setImportFileName] = useState("");
   const [lineOpen, setLineOpen] = useState(false);
   const [spaceModal, setSpaceModal] = useState<{ id: string; intent: "switch" | "setpin" } | null>(null);
+  const [pinModalSpace, setPinModalSpace] = useState<SourceProfileSpace | null>(null);
+  const [currentPinInput, setCurrentPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [confirmPinInput, setConfirmPinInput] = useState("");
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinErr, setPinErr] = useState("");
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceText, setSourceText] = useState("");
   const [sourceFileName, setSourceFileName] = useState("");
@@ -174,17 +180,49 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
     if (!sourceText.trim()) { toast("请先选择或粘贴数据源配置", "info"); return; }
     setSourceBusy(true);
     try {
-      const state = await api.sourceProfileImport(sourceText);
-      applySourceProfile(state, { force: true });
+      await importProfileAction(sourceText);
       setSourceOpen(false);
       setSourceText("");
       setSourceFileName("");
-      await readLine();
       toast("数据源配置已导入", "ok");
     } catch (e) {
       toast((e as Error).message || "导入数据源配置失败", "info");
     } finally {
       setSourceBusy(false);
+    }
+  };
+
+  const openPinEditModal = (space: SourceProfileSpace) => {
+    setPinModalSpace(space);
+    setCurrentPinInput("");
+    setNewPinInput("");
+    setConfirmPinInput("");
+    setPinErr("");
+  };
+
+  const submitPinEdit = async () => {
+    if (!pinModalSpace) return;
+    if (pinModalSpace.pinSet && !currentPinInput) {
+      setPinErr("请输入当前 PIN");
+      return;
+    }
+    if (!/^[\x21-\x7e]{4,32}$/.test(newPinInput)) {
+      setPinErr("PIN 需要为 4 到 32 位非空白字符");
+      return;
+    }
+    if (newPinInput !== confirmPinInput) {
+      setPinErr("两次输入的新 PIN 不一致");
+      return;
+    }
+    setPinBusy(true);
+    setPinErr("");
+    try {
+      await setSpacePin(pinModalSpace.id, newPinInput, pinModalSpace.pinSet ? currentPinInput : undefined);
+      setPinModalSpace(null);
+    } catch (e) {
+      setPinErr((e as Error).message || "PIN 设置失败");
+    } finally {
+      setPinBusy(false);
     }
   };
 
@@ -230,7 +268,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
         <div className={wide ? "max-w-[720px] mx-auto" : "max-w-2xl mx-auto"}>
           <Section title="外观">
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">{theme === "dark" ? <IMoon size={16} /> : <ISun size={16} />}</span>
+              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">{theme === "light" ? <ISun size={16} /> : <IMoon size={16} />}</span>
               <div className="flex-1">
                 <div className="text-[12.5px] text-on font-medium">深色外观</div>
                 <div className="text-[10.5px] text-mut">暗夜影院碳灰深色与珊瑚红高亮</div>
@@ -458,24 +496,44 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             {sourceProfile?.spaces.map((space) => {
               const active = space.id === activeSpaceId;
               return (
-                <button key={space.id} type="button" disabled={!sourceProfile.configured}
-                  onClick={() => setSpaceModal({ id: space.id, intent: space.locked && !space.pinSet ? "setpin" : "switch" })}
-                  className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable hover:bg-s2 disabled:opacity-50">
-                  <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut">
-                    {space.locked ? <ILockF size={14} /> : <IChevR size={14} />}
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-[12.5px] font-semibold text-on truncate">{space.name}</span>
-                    <span className="block text-[10.5px] text-mut mt-0.5">
-                      {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.locked ? space.pinSet ? "已设置 PIN" : "待设置 PIN" : "无密码锁"}
+                <div key={space.id} className="flex items-center">
+                  <button
+                    type="button"
+                    disabled={!sourceProfile.configured}
+                    onClick={() => {
+                      if (active) {
+                        toast("当前已在该空间", "info");
+                        return;
+                      }
+                      setSpaceModal({ id: space.id, intent: space.locked && !space.pinSet ? "setpin" : "switch" });
+                    }}
+                    className="flex-1 min-w-0 flex items-center gap-3 px-3.5 py-3 text-left pressable hover:bg-s2 disabled:opacity-50"
+                  >
+                    <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut shrink-0">
+                      {space.locked ? <ILockF size={14} /> : <IChevR size={14} />}
                     </span>
-                  </span>
-                  {active ? <ICheck size={16} className="text-primary" /> : (
-                    <span className="text-[10.5px] font-semibold text-primary shrink-0">
-                      {space.locked && !space.pinSet ? "设置 PIN" : space.locked ? "解锁切换" : "切换"}
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[12.5px] font-semibold text-on truncate">{space.name}</span>
+                      <span className="block text-[10.5px] text-mut mt-0.5">
+                        {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.locked ? space.pinSet ? "已设置 PIN" : "待设置 PIN" : "无密码锁"}
+                      </span>
                     </span>
+                    {active ? <ICheck size={16} className="text-primary shrink-0" /> : (
+                      <span className="text-[10.5px] font-semibold text-primary shrink-0">
+                        {space.locked && !space.pinSet ? "设置 PIN" : space.locked ? "解锁切换" : "切换"}
+                      </span>
+                    )}
+                  </button>
+                  {sourceProfile.configured && space.locked && space.pinSet && (
+                    <button
+                      type="button"
+                      onClick={() => openPinEditModal(space)}
+                      className="mr-3 px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-[10.5px] font-semibold text-on shrink-0 pressable"
+                    >
+                      修改 PIN
+                    </button>
                   )}
-                </button>
+                </div>
               );
             })}
             {!sourceProfile?.spaces.length && (
@@ -625,6 +683,70 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
         targetId={spaceModal?.id}
         intent={spaceModal?.intent}
       />
+
+      {/* 修改/设置空间 PIN Modal */}
+      <Modal open={!!pinModalSpace} onClose={() => { if (!pinBusy) setPinModalSpace(null); }} width={360}>
+        {pinModalSpace && (
+          <div className="p-5">
+            <div className="text-[15px] font-bold text-on">
+              {pinModalSpace.pinSet ? `修改「${pinModalSpace.name}」PIN` : `设置「${pinModalSpace.name}」PIN`}
+            </div>
+            <p className="text-[11.5px] text-mut mt-1 leading-relaxed">
+              {pinModalSpace.pinSet
+                ? "修改已设定的空间密码时，请先输入当前 PIN 以完成验证。"
+                : "为启用了密码锁的空间设置 4 到 32 位非空白字符 PIN。"}
+            </p>
+            {pinModalSpace.pinSet && (
+              <input
+                type="password"
+                value={currentPinInput}
+                onChange={(e) => setCurrentPinInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void submitPinEdit(); }}
+                placeholder="当前 PIN"
+                autoComplete="off"
+                className="w-full mt-3 h-10 px-3 rounded-(--r-ctl) bg-s1 border border-line text-[13px] text-on outline-none focus:border-primary"
+              />
+            )}
+            <input
+              type="password"
+              value={newPinInput}
+              onChange={(e) => setNewPinInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void submitPinEdit(); }}
+              placeholder={pinModalSpace.pinSet ? "新 PIN（4-32 位非空白字符）" : "设置 PIN（4-32 位非空白字符）"}
+              autoComplete="off"
+              className={`w-full ${pinModalSpace.pinSet ? "mt-2" : "mt-3"} h-10 px-3 rounded-(--r-ctl) bg-s1 border border-line text-[13px] text-on outline-none focus:border-primary`}
+            />
+            <input
+              type="password"
+              value={confirmPinInput}
+              onChange={(e) => setConfirmPinInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void submitPinEdit(); }}
+              placeholder="再次输入新 PIN"
+              autoComplete="off"
+              className="w-full mt-2 h-10 px-3 rounded-(--r-ctl) bg-s1 border border-line text-[13px] text-on outline-none focus:border-primary"
+            />
+            {pinErr && <div role="alert" className="text-[11.5px] text-danger mt-2">{pinErr}</div>}
+            <div className="flex gap-2 mt-4">
+              <button
+                type="button"
+                disabled={pinBusy}
+                onClick={() => setPinModalSpace(null)}
+                className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={pinBusy}
+                onClick={() => { void submitPinEdit(); }}
+                className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable disabled:opacity-60"
+              >
+                {pinBusy ? "保存中…" : "确认修改"}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* 关于弹窗 */}
       <Modal open={about} onClose={() => setAbout(false)} width={392}>

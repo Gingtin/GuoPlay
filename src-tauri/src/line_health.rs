@@ -1406,6 +1406,26 @@ pub fn bind_space(space_id: &str, dir: &Path) {
     }
 }
 
+/// 导入新数据源配置时清空内存中的全部空间健康表，并移除磁盘上旧配置遗留的 `line_health.json`（保留 `pin.json`）。
+pub fn reset_spaces_for_profile_import(app_data_dir: &Path) {
+    if let Ok(mut active) = ACTIVE_STORE.write() {
+        *active = Arc::new(HealthStore::new());
+    }
+    if let Ok(mut stores) = SPACE_STORES.write() {
+        stores.clear();
+    }
+    let spaces_root = app_data_dir.join("spaces");
+    if let Ok(entries) = std::fs::read_dir(&spaces_root) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.is_dir() {
+                let _ = std::fs::remove_file(dir.join("line_health.json"));
+                let _ = std::fs::remove_file(dir.join("line_health.json.tmp"));
+            }
+        }
+    }
+}
+
 pub fn register_mirrors(raw_origins: &[String]) -> Vec<String> {
     active().register_mirrors_at(raw_origins, now_ms())
 }
@@ -1860,6 +1880,7 @@ mod tests {
     #[test]
     fn persist_roundtrip_clock_rollback_eviction_and_corrupt_file_recovery() {
         let dir = unique_temp_dir("persist");
+        let _guard = crate::space::test_runtime_guard(dir.clone());
         let t0 = 8_000_000u64;
 
         // 1. 写入 140 条镜像 + 1 条 L1 冷却记录，验证上限 128 淘汰、落盘后可完整恢复
@@ -1917,5 +1938,72 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_spaces_for_profile_import_clears_old_lines_and_mirrors() {
+        let dir = unique_temp_dir("profile-import-reset");
+        let _guard = crate::space::test_runtime_guard(dir.clone());
+
+        let profile_a = r#"{
+            "schemaVersion": 1,
+            "spaces": [{
+                "id": "default",
+                "name": "旧源",
+                "uiMode": "hall",
+                "theme": "dark",
+                "locked": false,
+                "provider": {
+                    "type": "rest-pool",
+                    "fixedBases": ["https://old-a.example"],
+                    "trustedAuthOrigins": ["https://old-a.example"],
+                    "mediaDecrypt": {"enabled": false, "mode": "none"}
+                }
+            }]
+        }"#;
+        let profile_b = r#"{
+            "schemaVersion": 1,
+            "spaces": [{
+                "id": "default",
+                "name": "新源",
+                "uiMode": "hall",
+                "theme": "dark",
+                "locked": false,
+                "provider": {
+                    "type": "rest-pool",
+                    "fixedBases": ["https://new-b.example"],
+                    "trustedAuthOrigins": ["https://new-b.example"],
+                    "mediaDecrypt": {"enabled": false, "mode": "none"}
+                }
+            }]
+        }"#;
+
+        crate::source_profile::import_json(&dir, profile_a).unwrap();
+        crate::space::bind(&dir);
+        let space_dir = crate::space::space_dir("default").unwrap();
+        bind_space("default", &space_dir);
+        crate::net::bind_space(&space_dir);
+        assert_eq!(crate::net::base(), "https://old-a.example");
+
+        let mirrors = register_mirrors(&["https://old-m.example".to_string()]);
+        assert_eq!(mirrors, vec!["https://old-m.example".to_string()]);
+        record_success("https://old-a.example", 42.0);
+        crate::net::set_base_silent("https://old-a.example").unwrap();
+        assert!(space_dir.join("line_base.txt").exists());
+
+        crate::source_profile::import_json(&dir, profile_b).unwrap();
+        reset_spaces_for_profile_import(&dir);
+        crate::net::reset_space_bases_for_profile_import(&dir);
+        crate::space::reset_to_default();
+        let next_space_dir = crate::space::space_dir("default").unwrap();
+        bind_space("default", &next_space_dir);
+        crate::net::bind_space(&next_space_dir);
+
+        let origins: Vec<String> = snapshot_all().into_iter().map(|s| s.origin).collect();
+        assert!(origins.contains(&"https://new-b.example".to_string()));
+        assert!(!origins.iter().any(|o| o.contains("old-a.example")));
+        assert!(!origins.iter().any(|o| o.contains("old-m.example")));
+        assert!(cached_mirrors(u64::MAX).is_none());
+        assert_eq!(crate::net::base(), "https://new-b.example");
     }
 }

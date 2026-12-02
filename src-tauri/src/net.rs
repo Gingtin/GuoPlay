@@ -137,6 +137,23 @@ pub fn bind_space(dir: &std::path::Path) {
     }
 }
 
+/// 导入新数据源配置时清理磁盘上旧空间残留的 `line_base.txt` 并复位内存 `BASE`。
+pub fn reset_space_bases_for_profile_import(app_data_dir: &std::path::Path) {
+    if let Ok(mut current) = BASE.write() {
+        current.clear();
+    }
+    let spaces_root = app_data_dir.join("spaces");
+    if let Ok(entries) = std::fs::read_dir(&spaces_root) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.is_dir() {
+                let _ = std::fs::remove_file(dir.join("line_base.txt"));
+                let _ = std::fs::remove_file(dir.join("line_base.json.tmp"));
+            }
+        }
+    }
+}
+
 /// 切换线路并原子落盘（`.tmp` + `rename`），返回 `(previous, next)`，不自动广播事件。
 pub fn set_base_silent(url: &str) -> Result<(String, String), String> {
     let next = normalize_base(url)
@@ -155,6 +172,9 @@ fn set_normalized_base(next: String) -> Result<(String, String), String> {
         .unwrap_or_else(|e| e.into_inner())
         .clone()
     {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let temp = path.with_extension("json.tmp");
         let _ = std::fs::write(&temp, json!({ "base": next }).to_string())
             .and_then(|_| std::fs::rename(&temp, &path));

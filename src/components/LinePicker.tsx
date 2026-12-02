@@ -95,7 +95,8 @@ function HealthBadge({
       <span
         data-line-status="disabled"
         title={effectiveHealth.last_error_kind ? `最近错误：${effectiveHealth.last_error_kind}` : "连续失败已触发永久熔断"}
-        className="shrink-0 px-1.5 py-0.5 rounded bg-danger/20 text-danger text-[10px] font-semibold">
+        className="shrink-0 px-1.5 py-0.5 rounded text-danger text-[10px] font-semibold"
+        style={{ background: "var(--p-danger-20)" }}>
         已熔断
       </span>
     );
@@ -105,7 +106,8 @@ function HealthBadge({
       <span
         data-line-status="cooling"
         title={effectiveHealth.last_error_kind ? `L${effectiveHealth.penalty_level} · ${effectiveHealth.last_error_kind}` : `L${effectiveHealth.penalty_level} 冷却中`}
-        className="shrink-0 px-1.5 py-0.5 rounded bg-amber/20 text-amber text-[10px] font-semibold tabular-nums">
+        className="shrink-0 px-1.5 py-0.5 rounded text-amber text-[10px] font-semibold tabular-nums"
+        style={{ background: "var(--p-amber-20)" }}>
         冷却 {formatCooldown(remainSec)}
       </span>
     );
@@ -115,7 +117,8 @@ function HealthBadge({
       <span
         data-line-status="half_open"
         title={`L${effectiveHealth?.penalty_level ?? 1} 冷却期满，下次请求将单飞试探`}
-        className="shrink-0 px-1.5 py-0.5 rounded bg-primary/20 text-primary text-[10px] font-semibold">
+        className="shrink-0 px-1.5 py-0.5 rounded text-primary text-[10px] font-semibold"
+        style={{ background: "var(--p-primary-20)" }}>
         待试探
       </span>
     );
@@ -126,7 +129,8 @@ function HealthBadge({
       <span
         data-line-status="recovering"
         title={`已降级至 L${effectiveHealth.penalty_level}，继续成功将完全恢复`}
-        className="shrink-0 px-1.5 py-0.5 rounded bg-amber/15 text-amber text-[10px] font-semibold tabular-nums">
+        className="shrink-0 px-1.5 py-0.5 rounded text-amber text-[10px] font-semibold tabular-nums"
+        style={{ background: "var(--p-amber-15)" }}>
         恢复中 L{effectiveHealth.penalty_level}{ms != null ? ` · ${ms}ms` : ""}
       </span>
     );
@@ -181,7 +185,7 @@ function Row({
   const effectiveHealth = probe?.health ?? item.health;
   const penalized = !!effectiveHealth && (effectiveHealth.penalty_level > 0 || effectiveHealth.consecutive_failures > 0);
   return (
-    <div className={`flex items-center gap-2 px-3.5 py-2.5 ${current ? "bg-s3/70" : ""}`}>
+    <div className="flex items-center gap-2 px-3.5 py-2.5" style={current ? { background: "var(--p-s3-70)" } : undefined}>
       <button onClick={() => onPick(item.url)} disabled={disabled} className="flex-1 min-w-0 text-left pressable disabled:opacity-60">
         <div className="flex items-center gap-1.5 text-[12.5px] text-on">
           <span className="truncate">{item.name || item.host || hostOf(item.url)}</span>
@@ -195,14 +199,15 @@ function Row({
           onClick={() => onReset(item.url)}
           disabled={busy || disabled}
           title="重置该线路熔断状态"
-          className="shrink-0 h-7 px-2 rounded-(--r-sm) bg-s4/80 text-[10.5px] text-amber pressable disabled:opacity-50">
+          className="shrink-0 h-7 px-2 rounded-(--r-sm) text-[10.5px] text-amber pressable disabled:opacity-50"
+          style={{ background: "var(--p-s4-80)" }}>
           重置
         </button>
       )}
       <button
         onClick={() => onProbe(item.url)}
         disabled={busy || disabled}
-        className="shrink-0 h-7 px-2.5 rounded-(--r-sm) bg-s4 text-[11px] text-on/80 pressable disabled:opacity-50">
+        className="shrink-0 h-7 px-2.5 rounded-(--r-sm) bg-s4 text-[11px] text-on-80 pressable disabled:opacity-50">
         检测
       </button>
     </div>
@@ -383,11 +388,13 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
             type="button"
             onClick={() => { void resetHealth(); }}
             disabled={busyAll}
-            className="h-7 px-2.5 rounded-full bg-amber/15 text-amber text-[11px] font-semibold pressable disabled:opacity-50">
+            className="h-7 px-2.5 rounded-full text-amber text-[11px] font-semibold pressable disabled:opacity-50"
+            style={{ background: "var(--p-amber-15)" }}>
             {resetting ? "重置中…" : "一键重置熔断"}
           </button>
         )}
-        <button onClick={onClose} aria-label="关闭" className="w-8 h-8 rounded-full bg-s3/80 flex items-center justify-center text-mut pressable"><IClose size={16} /></button>
+        <button onClick={onClose} aria-label="关闭" className="w-8 h-8 rounded-full flex items-center justify-center text-mut pressable"
+          style={{ background: "var(--p-s3-80)" }}><IClose size={16} /></button>
       </div>
 
       <div className="flex-1 scroll-y px-3 pb-4">

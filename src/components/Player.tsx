@@ -323,7 +323,7 @@ export default function Player({
 
       {controls && (
         <div
-          className={`absolute inset-x-0 bottom-0 px-3 pb-2 pt-8 bg-gradient-to-t from-black/80 to-transparent transition-opacity ${
+          className={`absolute inset-x-0 bottom-0 px-3 pb-2 pt-8 transition-opacity ${
             isMobile
               ? controlsVisible || scrubbing
                 ? "opacity-100 pointer-events-auto"
@@ -332,6 +332,7 @@ export default function Player({
                 ? "opacity-100"
                 : "opacity-0 group-hover:opacity-100"
           }`}
+          style={{ background: "linear-gradient(0deg, rgba(0, 0, 0, 0.80) 0%, rgba(0, 0, 0, 0) 100%)" }}
         >
           <input aria-label="播放进度" type="range" {...seek.inputProps}
             value={Math.max(0, Math.min(displayTime, Number.isFinite(duration) && duration > 0 ? duration : 0))}

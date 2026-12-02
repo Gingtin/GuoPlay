@@ -8,17 +8,19 @@ import { IRefresh, Logo } from "../icons";
 
 /** 首页沉浸全屏刷剧视图 */
 export default function HomeFeedView({ active, bottomInset }: { active: boolean; bottomInset: number }) {
-  const { setHomeMode, toast, lineBase, fs, clean, controlsLocked } = useStore(
+  const { setHomeMode, toast, lineBase, sourceEpoch, fs, clean, controlsLocked } = useStore(
     useShallow((s) => ({
       setHomeMode: s.setHomeMode,
       toast: s.toast,
       lineBase: s.lineBase,
+      sourceEpoch: s.sourceEpoch,
       fs: s.fs,
       clean: s.clean,
       controlsLocked: s.controlsLocked,
     })),
   );
   const lineKey = lineBase || getActiveLineKey();
+  const loadKey = `${sourceEpoch}|${lineBase}`;
 
   const [feedItems, setFeedItems] = useState<VideoCard[]>([]);
   const [feedPage, setFeedPage] = useState(1);
@@ -27,9 +29,10 @@ export default function HomeFeedView({ active, bottomInset }: { active: boolean;
   const [feedErr, setFeedErr] = useState<string | null>(null);
   const [feedRefreshing, setFeedRefreshing] = useState(false);
   const [feedBatchKey, setFeedBatchKey] = useState(0);
-  const feedLoadedRef = useRef(false);
+  const lastLoadKeyRef = useRef<string | null>(null);
+  const loadKeyRef = useRef(loadKey);
+  loadKeyRef.current = loadKey;
   const loadingRef = useRef(false);
-  const prevLineBaseRef = useRef(lineBase);
   const reqSeqRef = useRef(0);
 
   const loadFeedPage = useCallback(async (p: number, reset = false, force = false): Promise<boolean> => {
@@ -38,9 +41,10 @@ export default function HomeFeedView({ active, bottomInset }: { active: boolean;
     setFeedLoading(true);
     setFeedErr(null);
     const reqId = ++reqSeqRef.current;
+    const startKey = loadKeyRef.current;
     try {
       const res = await fetchFeedPage(p, 10, { force, lineKey });
-      if (reqId !== reqSeqRef.current) return false;
+      if (reqId !== reqSeqRef.current || loadKeyRef.current !== startKey) return false;
       const list = res?.items || [];
       setFeedItems((prev) => {
         if (reset) return list;
@@ -55,37 +59,31 @@ export default function HomeFeedView({ active, bottomInset }: { active: boolean;
       }
       return true;
     } catch (e) {
-      if (reqId === reqSeqRef.current) {
+      if (reqId === reqSeqRef.current && loadKeyRef.current === startKey) {
         setFeedErr((e as Error)?.message || "短剧加载失败，请检查网络或切换线路");
       }
       return false;
     } finally {
-      if (reqId === reqSeqRef.current) {
+      if (reqId === reqSeqRef.current && loadKeyRef.current === startKey) {
         loadingRef.current = false;
         setFeedLoading(false);
       }
     }
   }, [lineKey]);
 
-  // 沉浸流初始加载：优先随机起播页码，杜绝每次都是同一部
+  // 沉浸流首屏加载及切源/切线刷新（随机起播页码，丢弃旧回调）
   useEffect(() => {
-    if (!feedLoadedRef.current) {
-      feedLoadedRef.current = true;
-      const randomInitialPage = Math.floor(Math.random() * 30) + 1;
-      void loadFeedPage(randomInitialPage, true);
-    }
-  }, [loadFeedPage]);
-
-  // 外部切线后自动按新线路刷新推荐流
-  useEffect(() => {
-    const prev = prevLineBaseRef.current;
-    prevLineBaseRef.current = lineBase;
-    if (prev && lineBase && prev !== lineBase) {
-      const randomPage = Math.floor(Math.random() * 30) + 1;
+    if (lastLoadKeyRef.current === loadKey) return;
+    const isInitial = lastLoadKeyRef.current === null;
+    lastLoadKeyRef.current = loadKey;
+    const randomPage = Math.floor(Math.random() * 30) + 1;
+    if (!isInitial) {
+      setFeedItems([]);
+      setFeedDone(false);
       setFeedBatchKey((k) => k + 1);
-      void loadFeedPage(randomPage, true, true);
     }
-  }, [lineBase, loadFeedPage]);
+    void loadFeedPage(randomPage, true, !isInitial);
+  }, [loadKey, loadFeedPage]);
 
   // 沉浸流换一批
   const handleShuffleFeed = useCallback(async () => {

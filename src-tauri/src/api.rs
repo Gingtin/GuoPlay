@@ -116,10 +116,13 @@ pub async fn source_profile_import(
     crate::source_profile::import_json(&dir, &text)?;
     state.session.clear();
     crate::space::reset_to_default();
+    crate::line_health::reset_spaces_for_profile_import(&dir);
+    crate::net::reset_space_bases_for_profile_import(&dir);
+    clear_prewarm_cache();
     state.bind_space_runtime()?;
     let next = base();
     crate::media::clear_caches();
-    crate::net::refresh_client();
+    crate::net::refresh_all_clients();
     if previous_base != next {
         crate::net::emit_line_changed(&previous_base, &next, "source_profile", had_session);
     }
@@ -141,11 +144,12 @@ pub async fn space_switch(
     }
     let previous_base = base();
     let had_session = state.session.token(&previous_base).is_some();
-    crate::space::activate(&space_id);
+    crate::space::activate(&space_id)?;
+    clear_prewarm_cache();
     state.bind_space_runtime()?;
     let next = base();
     crate::media::clear_caches();
-    crate::net::refresh_client();
+    crate::net::refresh_all_clients();
     if previous_base != next {
         crate::net::emit_line_changed(&previous_base, &next, "space", had_session);
     }
@@ -154,8 +158,12 @@ pub async fn space_switch(
 }
 
 #[tauri::command]
-pub async fn space_set_pin(space_id: String, pin: String) -> Result<Value, String> {
-    crate::space::set_pin(&space_id, &pin)?;
+pub async fn space_set_pin(
+    space_id: String,
+    pin: String,
+    current_pin: Option<String>,
+) -> Result<Value, String> {
+    crate::space::set_pin(&space_id, &pin, current_pin.as_deref())?;
     Ok(crate::space::state_value())
 }
 
@@ -220,18 +228,23 @@ pub async fn line_state() -> Result<Value, String> {
     Ok(build_line_state_payload())
 }
 
-/// 手动切换线路：立即生效并原子落盘，跨站清空登录态并广播 `line:changed`。
-#[tauri::command]
-pub async fn line_set(state: State<'_, Api>, url: String) -> Result<String, String> {
+fn ensure_rest_pool_space() -> Result<(), String> {
     if !crate::source_profile::configured() {
         return Err("尚未导入数据源".to_string());
     }
-    if let Some(allowed) = crate::space::standard_content_base() {
-        if crate::net::normalize_profile_base(&url).as_deref() != Some(allowed.as_str()) {
-            return Err("标准内容空间只能使用配置中的服务地址".to_string());
-        }
-        return Ok(base());
+    if !matches!(
+        crate::space::current_provider(),
+        Some(crate::source_profile::ProviderConfig::RestPool { .. })
+    ) {
+        return Err("当前标准内容空间不支持多线路切换或探测".to_string());
     }
+    Ok(())
+}
+
+/// 手动切换线路：立即生效并原子落盘，跨站清空登录态并广播 `line:changed`。
+#[tauri::command]
+pub async fn line_set(state: State<'_, Api>, url: String) -> Result<String, String> {
+    ensure_rest_pool_space()?;
     let (previous, next) = crate::net::set_base_silent(&url)?;
     if previous != next {
         let had_session = state.session.token(&previous).is_some();
@@ -248,6 +261,7 @@ pub async fn line_failover(
     failed_url: Option<String>,
     reason: Option<String>,
 ) -> Result<Value, String> {
+    ensure_rest_pool_space()?;
     let previous = base();
     let exclude = failed_url
         .as_deref()
@@ -296,6 +310,7 @@ pub async fn line_failover(
 /// 重置单条或全部线路的阶梯熔断状态，返回更新后的完整线路状态。
 #[tauri::command]
 pub async fn line_reset_health(url: Option<String>) -> Result<Value, String> {
+    ensure_rest_pool_space()?;
     match url.as_deref() {
         Some(target) => {
             crate::line_health::reset_line(target);
@@ -310,6 +325,7 @@ pub async fn line_reset_health(url: Option<String>) -> Result<Value, String> {
 /// 从地址发布页抓镜像线路（只在用户点开「线路」或刷新时调用）；仅刷新 API 客户端池，不影响在播媒体流。
 #[tauri::command]
 pub async fn line_mirrors() -> Result<Value, String> {
+    ensure_rest_pool_space()?;
     crate::net::refresh_client();
     crate::lines::mirrors().await
 }
@@ -317,6 +333,7 @@ pub async fn line_mirrors() -> Result<Value, String> {
 /// 可达性探测：同步更新 `line_health` 延迟与健康度；仅按需刷新 API 客户端池，不影响在播媒体流。
 #[tauri::command]
 pub async fn line_probe(urls: Vec<String>) -> Result<Value, String> {
+    ensure_rest_pool_space()?;
     if urls.len() > 1 {
         crate::net::refresh_client();
     }
@@ -846,32 +863,32 @@ fn should_prewarm_at(
     true
 }
 
-/// 静默预热指定剧集播放列表与首片（60s 内同剧同集同线路自动去重，不阻塞 UI）。
+fn clear_prewarm_cache() {
+    if let Ok(mut cache) = PREWARM_RECENT.lock() {
+        cache.clear();
+    }
+}
+
+/// 静默预热指定剧集播放列表与首片（60s 内同剧同集同空间自动去重，不阻塞 UI）。
 #[tauri::command]
 pub async fn prewarm_episode(state: State<'_, Api>, id: i64, ep: u32) -> Result<bool, String> {
-    let origin = base();
+    let Ok(prov) = crate::provider::active_provider(&state.session) else {
+        return Ok(false);
+    };
+    let scope_key = format!("{}|{}", crate::space::active_space_id(), base());
     let accepted = {
         let Ok(mut cache) = PREWARM_RECENT.lock() else {
             return Ok(false);
         };
-        should_prewarm_at(&mut cache, &origin, id, ep, Instant::now())
+        should_prewarm_at(&mut cache, &scope_key, id, ep, Instant::now())
     };
     if !accepted {
         return Ok(false);
     }
 
-    let token = state.session.token(&origin);
     let proxy_base = crate::media_proxy::info().base;
     tauri::async_runtime::spawn(async move {
-        let Ok(mut info) = edge(
-            &origin,
-            "POST",
-            &format!("/api/videos/{id}/episodes/{ep}/playback"),
-            Some(json!({})),
-            token.as_deref(),
-        )
-        .await
-        else {
+        let Ok(mut info) = prov.play(id, ep).await else {
             return;
         };
         normalize_play_info(&mut info, id, ep);

@@ -42,8 +42,12 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
         <ISidebar size={17} strokeWidth={1.7} />
       </button>
       <div className="win-drag-region" data-tauri-drag-region />
-      <button className="win-caption-tool" aria-label="切换外观" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-        {theme === "dark" ? <ISun size={17} strokeWidth={1.7} /> : <IMoon size={17} strokeWidth={1.7} />}
+      <button
+        className="win-caption-tool"
+        aria-label={theme === "dark" ? "切换外观（当前深色）" : theme === "light" ? "切换外观（当前浅色）" : "切换外观（当前纯黑）"}
+        title={theme === "dark" ? "外观：深色（点击切至浅色）" : theme === "light" ? "外观：浅色（点击切至纯黑）" : "外观：纯黑（点击切至深色）"}
+        onClick={() => setTheme(theme === "dark" ? "light" : theme === "light" ? "amoled" : "dark")}>
+        {theme === "light" ? <ISun size={17} strokeWidth={1.7} /> : <IMoon size={17} strokeWidth={1.7} className={theme === "amoled" ? "text-primary" : ""} />}
       </button>
       <button className="win-caption-tool" aria-label="切换空间" onClick={() => setSpaceOpen(true)}>
         <ILockF size={16} strokeWidth={1.7} />

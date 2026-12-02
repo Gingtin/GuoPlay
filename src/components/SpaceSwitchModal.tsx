@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SourceProfileSpace } from "../api";
 import { useStoreFields } from "../store";
 import { Modal } from "./ui";
@@ -15,8 +15,8 @@ export default function SpaceSwitchModal({
   targetId?: string;
   intent?: "switch" | "setpin";
 }) {
-  const { sourceProfile, sourceProfileReady, activeSpaceId, switchSpace, setSpacePin } = useStoreFields(
-    "sourceProfile", "sourceProfileReady", "activeSpaceId", "switchSpace", "setSpacePin",
+  const { sourceProfile, sourceProfileReady, activeSpaceId, switchSpace, setSpacePin, push } = useStoreFields(
+    "sourceProfile", "sourceProfileReady", "activeSpaceId", "switchSpace", "setSpacePin", "push",
   );
   const [target, setTarget] = useState<SourceProfileSpace | null>(null);
   const [mode, setMode] = useState<"switch" | "setpin">("switch");
@@ -24,15 +24,35 @@ export default function SpaceSwitchModal({
   const [confirmPin, setConfirmPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const wasOpenRef = useRef(false);
+  const targetIdRef = useRef<string | undefined>(undefined);
+  const intentRef = useRef(intent);
 
   useEffect(() => {
-    if (!open) return;
-    const initial = sourceProfile?.spaces.find((space) => space.id === targetId) ?? null;
-    setTarget(initial);
-    setMode(intent === "setpin" || (initial?.locked && !initial.pinSet) ? "setpin" : "switch");
-    setPin("");
-    setConfirmPin("");
-    setError("");
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const justOpened = !wasOpenRef.current || targetIdRef.current !== targetId || intentRef.current !== intent;
+    wasOpenRef.current = true;
+    targetIdRef.current = targetId;
+    intentRef.current = intent;
+
+    if (justOpened) {
+      const initial = sourceProfile?.spaces.find((space) => space.id === targetId) ?? null;
+      setTarget(initial);
+      setMode(intent === "setpin" || (initial?.locked && !initial.pinSet) ? "setpin" : "switch");
+      setPin("");
+      setConfirmPin("");
+      setError("");
+      return;
+    }
+
+    // 弹窗保持打开期间若 sourceProfile 刷新（如 setSpacePin 后），同步当前 target 元数据而不重置输入与错误态
+    setTarget((prev) => {
+      if (!prev) return null;
+      return sourceProfile?.spaces.find((space) => space.id === prev.id) ?? null;
+    });
   }, [open, targetId, intent, sourceProfile]);
 
   const switchTo = async (space: SourceProfileSpace, value?: string) => {
@@ -114,8 +134,17 @@ export default function SpaceSwitchModal({
         {!sourceProfileReady ? (
           <div className="text-[12px] text-mut py-6 text-center">正在读取空间配置…</div>
         ) : !sourceProfile?.configured ? (
-          <div className="text-[12px] text-mut leading-relaxed py-5">
-            尚未导入数据源。请先到设置 → 数据源导入 source-profile.json。
+          <div className="mt-3">
+            <div className="text-[12px] text-mut leading-relaxed py-2">
+              尚未导入数据源。请先到设置 → 数据源导入 source-profile.json。
+            </div>
+            <div className="flex gap-2 mt-4">
+              <button type="button" onClick={onClose} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">关闭</button>
+              <button type="button" onClick={() => { onClose(); push({ kind: "settings" }); }}
+                className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable">
+                去设置导入
+              </button>
+            </div>
           </div>
         ) : target ? (
           <div className="mt-4">

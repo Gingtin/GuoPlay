@@ -247,6 +247,8 @@ type SourceProfileSyncOptions = {
   uiMode?: HomeMode;
   theme?: Theme;
   providerType?: SourceProfileSpace["providerType"] | "";
+  lineBase?: string;
+  bumpEpoch?: boolean;
 };
 
 export type Store = {
@@ -254,12 +256,14 @@ export type Store = {
   theme: Theme; setTheme: (t: Theme) => void;
   sourceProfile: SourceProfileState | null;
   sourceProfileReady: boolean;
+  sourceEpoch: number;
   activeSpaceId: string;
   sourceConfigured: boolean;
   restPoolAvailable: boolean;
   applySourceProfile: (profile: SourceProfileState, options?: SourceProfileSyncOptions) => void;
+  importSourceProfile: (text: string) => Promise<SourceProfileState>;
   switchSpace: (spaceId: string, pin?: string) => Promise<void>;
-  setSpacePin: (spaceId: string, pin: string) => Promise<void>;
+  setSpacePin: (spaceId: string, pin: string, currentPin?: string) => Promise<void>;
   tab: Tab; setTab: (t: Tab) => void;
   stack: Page[]; push: (p: PageInput) => void; pop: () => void;
   user: User | null; setUser: (u: User | null) => void;
@@ -334,6 +338,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
   },
   sourceProfile: null,
   sourceProfileReady: false,
+  sourceEpoch: 0,
   activeSpaceId: "default",
   sourceConfigured: false,
   restPoolAvailable: false,
@@ -345,6 +350,10 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
     if (changedSpace) persistSnapshot(previous, previous.activeSpaceId);
     activePersistSpaceId = nextId;
     setActiveSpaceKey(nextId);
+    const hasLineBase = options?.lineBase !== undefined;
+    const nextLineBase = hasLineBase ? (options?.lineBase ?? "") : previous.lineBase;
+    if (hasLineBase) setActiveLineKey(nextLineBase);
+    const nextEpoch = (options?.bumpEpoch ?? resetRuntime) ? previous.sourceEpoch + 1 : previous.sourceEpoch;
     const persisted = loadPersist(nextId);
     const space = profile.spaces.find((item) => item.id === nextId);
     const theme = options?.theme ?? space?.theme ?? readTheme(nextId);
@@ -360,6 +369,8 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       muted: resolveInitialMuted(persisted),
       theme,
       homeMode,
+      lineBase: nextLineBase,
+      sourceEpoch: nextEpoch,
       sourceProfile: profile,
       sourceProfileReady: true,
       activeSpaceId: nextId,
@@ -384,19 +395,26 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       });
     }
   },
+  importSourceProfile: async (text) => {
+    const profile = await api.sourceProfileImport(text);
+    const activeSpace = profile.spaces.find((space) => space.id === profile.activeSpaceId);
+    const line = await api.lineState().catch(() => null);
+    const nextLineBase = line?.base || activeSpace?.baseUrl || "";
+    get().applySourceProfile(profile, { force: true, lineBase: nextLineBase, bumpEpoch: true });
+    return profile;
+  },
   switchSpace: async (spaceId, pin) => {
     const profile = await api.spaceSwitch(spaceId, pin);
-    get().applySourceProfile(profile, { force: true });
+    const activeSpace = profile.spaces.find((space) => space.id === profile.activeSpaceId);
     const line = await api.lineState().catch(() => null);
-    if (line && get().activeSpaceId === profile.activeSpaceId) {
-      get().syncActiveLine(line.base, { clearCaches: false });
-    }
-    get().toast(`已切换至${profile.spaces.find((space) => space.id === profile.activeSpaceId)?.name || "目标空间"}`, "ok");
+    const nextLineBase = line?.base || activeSpace?.baseUrl || "";
+    get().applySourceProfile(profile, { force: true, lineBase: nextLineBase, bumpEpoch: true });
+    get().toast(`已切换至${activeSpace?.name || "目标空间"}`, "ok");
   },
-  setSpacePin: async (spaceId, pin) => {
-    const profile = await api.spaceSetPin(spaceId, pin);
+  setSpacePin: async (spaceId, pin, currentPin) => {
+    const profile = await api.spaceSetPin(spaceId, pin, currentPin);
     get().applySourceProfile(profile);
-    get().toast("空间 PIN 已设置", "ok");
+    get().toast(currentPin ? "空间 PIN 已更新" : "空间 PIN 已设置", "ok");
   },
   tab: "home",
   setTab: (tab: Tab) => set({ tab, stack: [], clean: false, controlsLocked: false }),
@@ -797,10 +815,8 @@ export function applySpaceChangedEvent(payload: SpaceChangedEvent | null | undef
     uiMode: payload.uiMode,
     theme: payload.theme,
     providerType: payload.providerType,
-  });
-  store.syncActiveLine(payload.base, {
-    sessionCleared: !!payload.sessionCleared,
-    clearCaches: false,
+    lineBase: payload.base || "",
+    bumpEpoch: true,
   });
 }
 
@@ -853,10 +869,9 @@ export function AppProvider({ children, gate = false }: { children: React.ReactN
       .then((r) => {
         setMediaProxy(r?.media_proxy);
         const store = useStore.getState();
-        if (r.source_profile) store.applySourceProfile(r.source_profile);
-        else store.applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] });
-        if (r.base) store.syncActiveLine(r.base, { clearCaches: false });
-        else store.syncActiveLine("", { clearCaches: false });
+        const bootBase = r.base || "";
+        if (r.source_profile) store.applySourceProfile(r.source_profile, { lineBase: bootBase, bumpEpoch: false });
+        else store.applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, { lineBase: bootBase, bumpEpoch: false });
         if (r.user && (r.user as User).id) store.setUser(r.user as User);
         if (typeof r.strict_security === "boolean") {
           setHtmlStrictSecurity(r.strict_security);

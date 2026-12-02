@@ -1,21 +1,66 @@
 use crate::net::normalize_base;
+#[cfg(not(test))]
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
+#[cfg(not(test))]
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 const MAX_PROFILE_BYTES: usize = 1_000_000;
 const PROFILE_FILE: &str = "source-profile.json";
 
+#[cfg(not(test))]
 static PROFILE: Lazy<RwLock<Option<SourceProfile>>> = Lazy::new(|| RwLock::new(None));
 
+#[cfg(not(test))]
 fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(|err| err.into_inner())
 }
 
+#[cfg(not(test))]
 fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(|err| err.into_inner())
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PROFILE: std::cell::RefCell<Option<SourceProfile>> = const { std::cell::RefCell::new(None) };
+}
+
+fn has_profile() -> bool {
+    #[cfg(not(test))]
+    {
+        read_lock(&PROFILE).is_some()
+    }
+    #[cfg(test)]
+    {
+        TEST_PROFILE.with(|cell| cell.borrow().is_some())
+    }
+}
+
+fn clone_profile() -> Option<SourceProfile> {
+    #[cfg(not(test))]
+    {
+        read_lock(&PROFILE).clone()
+    }
+    #[cfg(test)]
+    {
+        TEST_PROFILE.with(|cell| cell.borrow().clone())
+    }
+}
+
+fn set_profile(next: Option<SourceProfile>) {
+    #[cfg(not(test))]
+    {
+        *write_lock(&PROFILE) = next;
+    }
+    #[cfg(test)]
+    {
+        TEST_PROFILE.with(|cell| {
+            *cell.borrow_mut() = next;
+        });
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -196,6 +241,12 @@ impl ProviderConfig {
                 trusted_auth_origins,
                 media_decrypt,
             } => {
+                let has_publish_page = publish_page
+                    .as_ref()
+                    .is_some_and(|value| !value.trim().is_empty());
+                if fixed_bases.is_empty() && !has_publish_page {
+                    return Err("线路池空间至少需要配置 1 条固定线路或地址发布页".to_string());
+                }
                 let mut seen = HashSet::new();
                 for raw in fixed_bases {
                     let normalized = normalize_base(raw)
@@ -224,7 +275,7 @@ impl ProviderConfig {
     }
 }
 
-fn valid_space_id(id: &str) -> bool {
+pub(crate) fn valid_space_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id
@@ -247,24 +298,23 @@ fn normalize_profile_base(raw: &str) -> Option<String> {
 }
 
 fn validate_publish_page(raw: &str) -> Result<(), String> {
-    let parsed = url::Url::parse(raw.trim()).map_err(|_| "地址发布页无效".to_string())?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
+    let parsed = crate::network_policy::parse_target_with_mode(raw.trim(), true)
+        .map_err(|_| "地址发布页无效（仅允许安全的 HTTPS 公网地址）".to_string())?;
+    if parsed.scheme() != "https"
         || parsed.query().is_some()
         || parsed.fragment().is_some()
     {
-        return Err("地址发布页需要是不带查询参数的 HTTP(S) 地址".to_string());
+        return Err("地址发布页需要是不带查询参数的 HTTPS 地址".to_string());
     }
     Ok(())
 }
 
 pub fn configured() -> bool {
-    read_lock(&PROFILE).is_some()
+    has_profile()
 }
 
 pub fn current_profile() -> Option<SourceProfile> {
-    read_lock(&PROFILE).clone()
+    clone_profile()
 }
 
 pub fn bind(dir: &Path) {
@@ -273,7 +323,7 @@ pub fn bind(dir: &Path) {
         .ok()
         .and_then(|text| serde_json::from_str::<SourceProfile>(&text).ok())
         .filter(|profile| profile.validate().is_ok());
-    *write_lock(&PROFILE) = loaded;
+    set_profile(loaded);
 }
 
 pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
@@ -294,13 +344,18 @@ pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
-    *write_lock(&PROFILE) = Some(profile);
+    set_profile(Some(profile));
     Ok(())
 }
 
 pub fn export_json() -> Result<String, String> {
     let profile = current_profile().ok_or_else(|| "尚未导入数据源".to_string())?;
     serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn swap_profile_for_test(next: Option<SourceProfile>) -> Option<SourceProfile> {
+    TEST_PROFILE.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), next))
 }
 
 #[cfg(test)]
@@ -375,5 +430,32 @@ mod tests {
             },
         };
         assert!(profile.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_rest_pool_and_insecure_publish_page() {
+        let mut empty_pool = sample();
+        empty_pool.spaces[0].provider = ProviderConfig::RestPool {
+            fixed_bases: Vec::new(),
+            publish_page: None,
+            trusted_auth_origins: Vec::new(),
+            media_decrypt: MediaDecryptConfig::default(),
+        };
+        assert!(empty_pool.validate().is_err());
+
+        let mut http_publish = sample();
+        if let ProviderConfig::RestPool { publish_page, .. } = &mut http_publish.spaces[0].provider
+        {
+            *publish_page = Some("http://publish.invalid/".to_string());
+        }
+        assert!(http_publish.validate().is_err());
+
+        let mut private_publish = sample();
+        if let ProviderConfig::RestPool { publish_page, .. } =
+            &mut private_publish.spaces[0].provider
+        {
+            *publish_page = Some("https://127.0.0.1/pub".to_string());
+        }
+        assert!(private_publish.validate().is_err());
     }
 }

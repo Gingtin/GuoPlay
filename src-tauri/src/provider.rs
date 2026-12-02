@@ -159,7 +159,7 @@ impl StandardContentProvider {
             let encoded: String = url::form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(query.iter().map(|(key, value)| (key.as_str(), value.as_str())))
                 .finish();
-            url.push('?');
+            url.push(if url.contains('?') { '&' } else { '?' });
             url.push_str(&encoded);
         }
         let response = net::standard_get(&url, &self.base_url, self.auth_header.as_deref()).await?;
@@ -241,11 +241,24 @@ impl SourceProvider for StandardContentProvider {
     }
 
     async fn play(&self, id: i64, ep: u32) -> Result<Value, String> {
-        self.get(
-            &self.endpoints.play.replace("{id}", &id.to_string()),
-            &[("ep".to_string(), ep.to_string())],
+        let (path, query) = build_play_target(&self.endpoints.play, id, ep);
+        self.get(&path, &query).await
+    }
+}
+
+fn build_play_target(template: &str, id: i64, ep: u32) -> (String, Vec<(String, String)>) {
+    let id_str = id.to_string();
+    let ep_str = ep.to_string();
+    if template.contains("{ep}") {
+        (
+            template.replace("{id}", &id_str).replace("{ep}", &ep_str),
+            Vec::new(),
         )
-        .await
+    } else {
+        (
+            template.replace("{id}", &id_str),
+            vec![("ep".to_string(), ep_str)],
+        )
     }
 }
 
@@ -266,6 +279,17 @@ mod tests {
         };
         assert_eq!(endpoints.series.replace("{id}", "42"), "/api/series/42");
         assert_eq!(endpoints.play.replace("{id}", "42"), "/api/episodes/42/play");
+        assert_eq!(
+            build_play_target("/api/episodes/{id}/play", 42, 3),
+            (
+                "/api/episodes/42/play".to_string(),
+                vec![("ep".to_string(), "3".to_string())]
+            )
+        );
+        assert_eq!(
+            build_play_target("/api/videos/{id}/ep/{ep}/play", 42, 3),
+            ("/api/videos/42/ep/3/play".to_string(), Vec::new())
+        );
     }
 
     #[tokio::test]

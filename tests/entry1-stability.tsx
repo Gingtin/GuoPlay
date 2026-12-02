@@ -166,6 +166,7 @@ try {
   };
 
   useStore.setState({
+    sourceConfigured: true,
     favs: [1001, 1002],
     history: [
       { id: 1001, ep: 2, t: 18, dur: 60, at: Date.now() },
