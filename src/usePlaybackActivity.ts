@@ -28,6 +28,8 @@ export function usePlaybackActivity(
       if (!mounted.current || !latest.current.active) v.pause();
     }).catch(e => latest.current.trace("play.rejected", { source, error_name: e?.name }));
   }, []);
+  const playRef = useRef(play);
+  playRef.current = play;
   const pause = useCallback((source = "handle") => {
     wanted.current = false;
     latest.current.trace("pause.request", { source });
@@ -83,7 +85,7 @@ export function usePlaybackActivity(
             try { hls.startLoad(vid?.currentTime || -1); } catch { /* ignore */ }
           }
           if (wanted.current && vid) {
-            vid.play().catch(() => {});
+            playRef.current("visibility_visible", true);
           }
         }
         latest.current.trace("app.visibility_visible");

@@ -10,6 +10,23 @@ function getAndroidBridge(): AndroidMediaBridge | undefined {
   return (window as unknown as { __GUOPLAY_ANDROID__?: AndroidMediaBridge }).__GUOPLAY_ANDROID__;
 }
 
+let keepScreenOnOwners = 0;
+function acquireKeepScreenOn(): () => void {
+  keepScreenOnOwners += 1;
+  if (keepScreenOnOwners === 1) {
+    try { getAndroidBridge()?.setKeepScreenOn?.(true); } catch { /* ignore */ }
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    keepScreenOnOwners = Math.max(0, keepScreenOnOwners - 1);
+    if (keepScreenOnOwners === 0) {
+      try { getAndroidBridge()?.setKeepScreenOn?.(false); } catch { /* ignore */ }
+    }
+  };
+}
+
 export type MediaSessionOptions = {
   active: boolean;
   title: string;
@@ -40,46 +57,60 @@ export function useMediaSession(opts: MediaSessionOptions) {
 
   // 1. Android 屏幕常亮 + 桌面端 WakeLock 渐进兜底（音频焦点由 WebView Chromium 原生管理，避免与宿主互抢）
   useEffect(() => {
-    const bridge = getAndroidBridge();
-    try {
-      bridge?.setKeepScreenOn?.(isPlaying);
-    } catch { /* ignore */ }
-
+    const releaseScreen = isPlaying ? acquireKeepScreenOn() : null;
     let disposed = false;
-    if (isPlaying && !bridge && typeof navigator !== "undefined" && "wakeLock" in navigator) {
+    let requesting = false;
+    const bridge = getAndroidBridge();
+
+    const releaseWakeLock = () => {
+      const current = wakeLockRef.current;
+      if (!current) return;
+      wakeLockRef.current = null;
+      void current.release().catch(() => {});
+    };
+
+    const requestWakeLock = () => {
+      if (disposed || !isPlaying || bridge || wakeLockRef.current || requesting) return;
+      if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
       const wl = (navigator as unknown as { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } }).wakeLock;
-      wl?.request("screen")
+      if (!wl) return;
+      requesting = true;
+      wl.request("screen")
         .then((sentinel) => {
+          requesting = false;
           if (disposed) {
             void sentinel.release().catch(() => {});
           } else {
             wakeLockRef.current = sentinel;
           }
         })
-        .catch(() => { /* ignore */ });
-    } else if (!isPlaying && wakeLockRef.current) {
-      const current = wakeLockRef.current;
-      wakeLockRef.current = null;
-      void current.release().catch(() => {});
+        .catch(() => {
+          requesting = false;
+        });
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        releaseWakeLock();
+      } else if (isPlaying && !getAndroidBridge()) {
+        requestWakeLock();
+      }
+    };
+
+    if (isPlaying) {
+      requestWakeLock();
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    } else {
+      releaseWakeLock();
     }
 
     return () => {
       disposed = true;
-      if (wakeLockRef.current) {
-        const current = wakeLockRef.current;
-        wakeLockRef.current = null;
-        void current.release().catch(() => {});
-      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      releaseScreen?.();
+      releaseWakeLock();
     };
   }, [isPlaying]);
-
-  // 卸载时确保释放 Android 屏幕常亮
-  useEffect(() => () => {
-    const bridge = getAndroidBridge();
-    try {
-      bridge?.setKeepScreenOn?.(false);
-    } catch { /* ignore */ }
-  }, []);
 
   // 2. 监听 Android 音频焦点丢失事件自动暂停
   useEffect(() => {

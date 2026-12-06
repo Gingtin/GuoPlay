@@ -42,8 +42,8 @@ export function clearPlayInfoCache(): void {
 export function clearLineScopedCaches(): void {
   const prefixes = ["play", "feed", "category", "rank", "search", "posts", "post", "video"] as const;
   for (const prefix of prefixes) {
+    void queryClient.cancelQueries({ queryKey: [prefix] });
     queryClient.removeQueries({ queryKey: [prefix] });
-    void queryClient.invalidateQueries({ queryKey: [prefix] });
   }
 }
 
