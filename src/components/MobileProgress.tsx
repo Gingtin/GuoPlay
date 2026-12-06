@@ -62,6 +62,14 @@ export function MobileFeedMiniBar({ duration, rotated, paused = false, onToggleP
     }
   };
 
+  const onBarCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!barScrub.current) return;
+    barScrub.current = false;
+    e.stopPropagation();
+    setBarPct(null);
+    onTrace?.("seek.input.cancel", { input: "mobile_bar" });
+  };
+
   const barProgress = barPct ?? (duration ? time / duration : 0);
 
   return (
@@ -88,7 +96,7 @@ export function MobileFeedMiniBar({ duration, rotated, paused = false, onToggleP
         onPointerDown={onBarDown}
         onPointerMove={onBarMove}
         onPointerUp={onBarUp}
-        onPointerCancel={onBarUp}
+        onPointerCancel={onBarCancel}
       >
         <div
           className={`relative w-full rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
@@ -206,6 +214,14 @@ export function MobileFullscreenControls({
     }
   };
 
+  const onBarCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!barScrub.current) return;
+    barScrub.current = false;
+    e.stopPropagation();
+    setBarPct(null);
+    onTrace?.("seek.input.cancel", { input: "mobile_bar" });
+  };
+
   const barProgress = barPct ?? (duration ? time / duration : 0);
   const visClass = visible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none";
 
@@ -261,7 +277,7 @@ export function MobileFullscreenControls({
       />
       <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: rotated || vpLandscape ? 48 : "calc(var(--sab, 0px) + 54px)", height: 26 }}>
         <div className="relative h-full" style={{ touchAction: "none" }}
-          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp}>
+          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarCancel}>
           <div className={`absolute inset-x-0 bottom-[10px] rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
             style={{ background: "rgba(255,255,255,.28)" }}>
             <div className="h-full rounded-full bg-primary" style={{ width: `${barProgress * 100}%` }} />

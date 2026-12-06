@@ -5,6 +5,29 @@ import { useStore, useStoreFields } from "../store";
 import { pushBackHandler } from "../back";
 import { ICheck, IClose, IHeartF, ISparkF, IStarF } from "../icons";
 
+function useOverlayClose(open: boolean, onClose: () => void) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!open) return undefined;
+    const unreg = pushBackHandler(() => {
+      onCloseRef.current();
+      return true;
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      unreg();
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+}
+
 /* ——— 头像 ——— */
 export function Avatar({ hue = 250, icon, name, size = 40, ring = false, className = "" }: {
   hue?: number; icon?: React.ReactNode; name?: string; size?: number; ring?: boolean; className?: string;
@@ -12,7 +35,7 @@ export function Avatar({ hue = 250, icon, name, size = 40, ring = false, classNa
   const inner = (
     <div className="w-full h-full rounded-full flex items-center justify-center overflow-hidden font-semibold"
       style={{ background: `hsl(${hue} 22% 30%)`, color: `hsl(${hue} 70% 88%)` }}>
-      {icon ?? <span style={{ fontSize: size * 0.42 }} className="leading-none">{(name || "H").replace(/^@/, "")[0].toUpperCase()}</span>}
+      {icon ?? <span style={{ fontSize: size * 0.42 }} className="leading-none">{((name || "").replace(/^@/, "").trim()[0] || "H").toUpperCase()}</span>}
     </div>
   );
   return (
@@ -30,13 +53,7 @@ export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }
     else { const t = window.setTimeout(() => setRender(false), 230); return () => window.clearTimeout(t); }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    return pushBackHandler(() => {
-      onClose();
-      return true;
-    });
-  }, [open, onClose]);
+  useOverlayClose(open, onClose);
 
   if (!render) return null;
   const node = (
@@ -60,13 +77,7 @@ export function Modal({ open, onClose, children, width = 340 }: { open: boolean;
     else { const t = window.setTimeout(() => setRender(false), 200); return () => window.clearTimeout(t); }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    return pushBackHandler(() => {
-      onClose();
-      return true;
-    });
-  }, [open, onClose]);
+  useOverlayClose(open, onClose);
 
   if (!render) return null;
   return (
@@ -135,21 +146,26 @@ export function useLongPress(cb: (e: { clientX: number; clientY: number }) => vo
   const resetTimer = useRef<number | undefined>(undefined);
   const start = useRef({ x: 0, y: 0 });
   const fired = useRef(false);
+  const winCleanupRef = useRef<(() => void) | null>(null);
   const clear = () => { window.clearTimeout(timer.current); };
   const armAutoReset = () => {
     window.clearTimeout(resetTimer.current);
+    winCleanupRef.current?.();
     const cleanup = () => {
       window.removeEventListener("pointerup", onWinUp, true);
       window.removeEventListener("pointercancel", onWinUp, true);
+      if (winCleanupRef.current === cleanup) winCleanupRef.current = null;
     };
     const onWinUp = () => {
       cleanup();
       resetTimer.current = window.setTimeout(() => { fired.current = false; }, 120);
     };
+    winCleanupRef.current = cleanup;
     window.addEventListener("pointerup", onWinUp, true);
     window.addEventListener("pointercancel", onWinUp, true);
   };
   useEffect(() => () => {
+    winCleanupRef.current?.();
     window.clearTimeout(timer.current);
     window.clearTimeout(resetTimer.current);
   }, []);
@@ -232,13 +248,7 @@ export function DockPanel({ open, onClose, children, width = 372 }: {
     else { const t = window.setTimeout(() => setRender(false), 230); return () => window.clearTimeout(t); }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    return pushBackHandler(() => {
-      onClose();
-      return true;
-    });
-  }, [open, onClose]);
+  useOverlayClose(open, onClose);
 
   if (!render) return null;
   return (

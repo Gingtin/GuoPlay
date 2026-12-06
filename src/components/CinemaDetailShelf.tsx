@@ -175,8 +175,9 @@ export default function CinemaDetailShelf({
           <button
             type="button"
             onClick={onFailoverLine}
-            disabled={switchingLine}
-            className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl bg-s1 border border-line text-on hover:bg-s2 text-[11px] font-semibold pressable disabled:opacity-60"
+            disabled={switchingLine || !restPoolAvailable}
+            title={restPoolAvailable ? "切换备用线路" : "当前标准内容空间不支持多线路切换"}
+            className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl bg-s1 border border-line text-on hover:bg-s2 text-[11px] font-semibold pressable disabled:opacity-45"
           >
             <IRefresh size={16} className={switchingLine ? "animate-spin" : ""} />
             <span>{switchingLine ? "切线中" : "换线"}</span>
