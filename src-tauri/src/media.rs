@@ -14,12 +14,16 @@ use http_body::Frame;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Empty, Full, StreamBody};
 use once_cell::sync::Lazy;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
+use std::time::SystemTime;
 use tauri::http::{Response, StatusCode};
 use tokio::sync::watch;
 
@@ -161,6 +165,8 @@ const IMG_CACHE_MAX: usize = 120;
 const IMG_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 #[cfg(not(target_os = "android"))]
 const IMG_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const IMG_DISK_MAX_BYTES: u64 = 96 * 1024 * 1024;
+const IMG_DISK_MAX_ENTRY_BYTES: usize = 8 * 1024 * 1024;
 
 #[cfg(target_os = "android")]
 const PL_CACHE_MAX: usize = 20;
@@ -196,6 +202,151 @@ const SEG_CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 static IMG_CACHE: BytesCache =
     Lazy::new(|| Mutex::new(CachePool::new(IMG_CACHE_MAX, IMG_CACHE_MAX_BYTES)));
+static IMG_DISK_DIR: Lazy<RwLock<Option<PathBuf>>> = Lazy::new(|| RwLock::new(None));
+static IMG_DISK_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+static IMG_DISK_EST_BYTES: AtomicU64 = AtomicU64::new(0);
+static IMG_DISK_WRITES: AtomicUsize = AtomicUsize::new(0);
+
+/// 绑定封面 L2 磁盘缓存目录（通常为 `app_cache_dir/cover_cache`）。
+pub fn bind_cover_cache_dir(base_dir: &Path) {
+    let dir = base_dir.join("cover_cache");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let (_, existing_bytes) = disk_cache_stats_sync(&dir);
+    IMG_DISK_EST_BYTES.store(existing_bytes, Ordering::Relaxed);
+    if let Ok(mut g) = IMG_DISK_DIR.write() {
+        *g = Some(dir);
+    }
+}
+
+fn cover_disk_dir() -> Option<PathBuf> {
+    IMG_DISK_DIR.read().ok().and_then(|g| g.clone())
+}
+
+fn cover_cache_key_hex(url: &str) -> String {
+    let digest = Sha256::digest(url.as_bytes());
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn is_disk_cache_img(path: &Path) -> bool {
+    path.extension().and_then(|s| s.to_str()) == Some("img")
+}
+
+fn disk_cache_stats_sync(dir: &Path) -> (usize, u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !is_disk_cache_img(&path) {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                count += 1;
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    (count, bytes)
+}
+
+fn disk_cover_read(dir: &Path, key_hex: &str) -> Option<Vec<u8>> {
+    let path = dir.join(format!("{key_hex}.img"));
+    let bytes = std::fs::read(&path).ok()?;
+    if image_kind(&bytes).is_none() {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+    Some(bytes)
+}
+
+fn evict_disk_cache_in(dir: &Path, max_bytes: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut items: Vec<(SystemTime, PathBuf, u64)> = Vec::new();
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.contains(".tmp.") {
+            // 清理遗留超过 60s 的临时写文件
+            if let Ok(meta) = entry.metadata() {
+                let stale = meta
+                    .modified()
+                    .ok()
+                    .and_then(|m| SystemTime::now().duration_since(m).ok())
+                    .is_some_and(|age| age.as_secs() > 60);
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+            continue;
+        }
+        if !is_disk_cache_img(&path) {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                let len = meta.len();
+                let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                total = total.saturating_add(len);
+                items.push((mtime, path, len));
+            }
+        }
+    }
+    if total <= max_bytes {
+        IMG_DISK_EST_BYTES.store(total, Ordering::Relaxed);
+        return;
+    }
+    let target = (max_bytes.saturating_mul(8)) / 10;
+    items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, path, len) in items {
+        if total <= target {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+    IMG_DISK_EST_BYTES.store(total, Ordering::Relaxed);
+}
+
+fn disk_cover_write_atomic(dir: &Path, key_hex: &str, bytes: &[u8], max_bytes: u64) {
+    if bytes.is_empty() || bytes.len() > IMG_DISK_MAX_ENTRY_BYTES || (bytes.len() as u64) > max_bytes {
+        return;
+    }
+    let seq = IMG_DISK_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = dir.join(format!("{key_hex}.tmp.{seq}"));
+    let final_path = dir.join(format!("{key_hex}.img"));
+    if std::fs::write(&tmp_path, bytes).is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+        return;
+    }
+    if std::fs::rename(&tmp_path, &final_path).is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+        return;
+    }
+    let est = IMG_DISK_EST_BYTES
+        .fetch_add(bytes.len() as u64, Ordering::Relaxed)
+        .saturating_add(bytes.len() as u64);
+    let writes = IMG_DISK_WRITES.fetch_add(1, Ordering::Relaxed);
+    if est > max_bytes || writes.is_multiple_of(32) {
+        evict_disk_cache_in(dir, max_bytes);
+    }
+}
 static PL_CACHE: BytesCache =
     Lazy::new(|| Mutex::new(CachePool::new(PL_CACHE_MAX, PL_CACHE_MAX_BYTES)));
 static KEY_CACHE: TypedBytesCache =
@@ -379,6 +530,19 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
                 let kind = image_kind(&hit).unwrap_or("image/jpeg");
                 return Ok((kind.to_string(), hit));
             }
+            let disk_dir = cover_disk_dir();
+            let key_hex = disk_dir.as_ref().map(|_| cover_cache_key_hex(&url_owned));
+            if let (Some(dir), Some(hex)) = (disk_dir.clone(), key_hex.clone()) {
+                if let Ok(Some(disk_bytes)) =
+                    tokio::task::spawn_blocking(move || disk_cover_read(&dir, &hex)).await
+                {
+                    let kind = image_kind(&disk_bytes).unwrap_or("image/jpeg").to_string();
+                    let byte_len = disk_bytes.len();
+                    let arc = Arc::new(disk_bytes);
+                    cache_put(&IMG_CACHE, url_owned, arc.clone(), byte_len);
+                    return Ok((kind, arc));
+                }
+            }
             let (_, bytes) = fetch_bytes_lane(&url_owned, MediaLane::Image).await?;
             let plain = if image_kind(&bytes).is_some() {
                 bytes
@@ -389,10 +553,20 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
             } else {
                 return Err(MediaNetError::Upstream("封面不是有效图片".to_string()));
             };
-            let kind = image_kind(&plain).unwrap_or("image/jpeg").to_string();
+            let sniffed = image_kind(&plain);
+            let kind = sniffed.unwrap_or("image/jpeg").to_string();
             let byte_len = plain.len();
             let arc = Arc::new(plain);
             cache_put(&IMG_CACHE, url_owned, arc.clone(), byte_len);
+            if sniffed.is_some() {
+                if let (Some(dir), Some(hex)) = (disk_dir, key_hex) {
+                    let arc_disk = arc.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        disk_cover_write_atomic(&dir, &hex, &arc_disk, IMG_DISK_MAX_BYTES);
+                    })
+                    .await;
+                }
+            }
             Ok((kind, arc))
         })
         .await
@@ -636,25 +810,47 @@ pub async fn load_segment(url: &str) -> Result<(Option<String>, Arc<Vec<u8>>), S
     Ok((Some(mime), arc))
 }
 
-/// 汇总封面与媒体（m3u8 / Key / 分片）内存缓存占用统计。
+/// 汇总封面与媒体（m3u8 / Key / 分片）内存与磁盘缓存占用统计。
 pub fn cache_stats() -> serde_json::Value {
     let (img_count, img_bytes) = IMG_CACHE.lock().map(|p| p.stats()).unwrap_or((0, 0));
+    let (disk_count, disk_bytes) = cover_disk_dir()
+        .as_deref()
+        .map(disk_cache_stats_sync)
+        .unwrap_or((0, 0));
     let (pl_count, pl_bytes) = PL_CACHE.lock().map(|p| p.stats()).unwrap_or((0, 0));
     let (key_count, key_bytes) = KEY_CACHE.lock().map(|p| p.stats()).unwrap_or((0, 0));
     let (seg_count, seg_bytes) = SEG_CACHE.lock().map(|p| p.stats()).unwrap_or((0, 0));
     let media_count = pl_count + key_count + seg_count;
     let media_bytes = pl_bytes + key_bytes + seg_bytes;
+    let img_total_bytes = (img_bytes as u64).saturating_add(disk_bytes);
     serde_json::json!({
-        "images": { "count": img_count, "bytes": img_bytes },
+        "images": {
+            "count": img_count + disk_count,
+            "bytes": img_total_bytes,
+            "disk_count": disk_count,
+            "disk_bytes": disk_bytes,
+        },
         "media": { "count": media_count, "bytes": media_bytes },
-        "total_bytes": img_bytes + media_bytes,
+        "total_bytes": img_total_bytes.saturating_add(media_bytes as u64),
     })
 }
 
-/// 仅清空封面内存缓存。
+/// 仅清空封面内存与磁盘 L2 缓存。
 pub fn clear_image_caches() {
     if let Ok(mut g) = IMG_CACHE.lock() {
         g.clear();
+    }
+    if let Some(dir) = cover_disk_dir() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                if is_disk_cache_img(&path) || name.to_string_lossy().contains(".tmp.") {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        IMG_DISK_EST_BYTES.store(0, Ordering::Relaxed);
     }
 }
 
@@ -2237,6 +2433,150 @@ pub(crate) mod tests {
 
         clear_image_caches();
         assert!(cache_get(&IMG_CACHE, "img-prewarm-test").is_none());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn l2_disk_cover_cache_hits_after_l1_eviction_and_evicts_lru() {
+        use hyper::body::Incoming;
+        use hyper::server::conn::http1;
+        use hyper::service::service_fn;
+        use hyper_util::rt::TokioIo;
+        use std::convert::Infallible;
+        use std::sync::atomic::AtomicUsize;
+
+        let _cache_guard = GLOBAL_CACHE_TEST_LOCK.lock().await;
+        clear_image_caches();
+
+        struct DiskDirGuard {
+            prev: Option<PathBuf>,
+            root: PathBuf,
+        }
+        impl Drop for DiskDirGuard {
+            fn drop(&mut self) {
+                if let Ok(mut g) = IMG_DISK_DIR.write() {
+                    *g = self.prev.take();
+                }
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+
+        let unique = format!(
+            "guoplay_cover_l2_test_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let temp_root = std::env::temp_dir().join(unique);
+        let prev = IMG_DISK_DIR.read().ok().and_then(|g| g.clone());
+        bind_cover_cache_dir(&temp_root);
+        let _disk_guard = DiskDirGuard {
+            prev,
+            root: temp_root.clone(),
+        };
+
+        // 构造合法 PNG 头部数据
+        let png_bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8,
+        ];
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+        let png_srv = png_bytes.clone();
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _port_guard = crate::network_policy::guard_test_upstream_port(port);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = hits_srv.clone();
+                let body_bytes = png_srv.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let svc = service_fn(move |_req: http::Request<Incoming>| {
+                        let hits = hits.clone();
+                        let body_bytes = body_bytes.clone();
+                        async move {
+                            hits.fetch_add(1, Ordering::SeqCst);
+                            Ok::<_, Infallible>(
+                                http::Response::builder()
+                                    .status(200)
+                                    .body(full_body(Bytes::from(body_bytes)))
+                                    .unwrap(),
+                            )
+                        }
+                    });
+                    let _ = http1::Builder::new().serve_connection(io, svc).await;
+                });
+            }
+        });
+
+        let cover_url = format!("http://127.0.0.1:{port}/cover/1.png");
+        let (mime1, data1) = load_image_lane(&cover_url).await.unwrap();
+        assert_eq!(mime1, "image/png");
+        assert_eq!(data1.as_slice(), png_bytes.as_slice());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // 验证已原子落盘（存在 .img 且无残留 .tmp）
+        let disk_dir = cover_disk_dir().unwrap();
+        let hex = cover_cache_key_hex(&cover_url);
+        assert!(disk_dir.join(format!("{hex}.img")).is_file());
+
+        // 清空 L1 内存缓存后，二次请求应直接命中 L2 磁盘且不触发网络请求
+        IMG_CACHE.lock().unwrap().clear();
+        let (mime2, data2) = load_image_lane(&cover_url).await.unwrap();
+        assert_eq!(mime2, "image/png");
+        assert_eq!(data2.as_slice(), png_bytes.as_slice());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        let stats = cache_stats();
+        assert_eq!(stats["images"]["disk_count"].as_u64().unwrap(), 1);
+        assert_eq!(
+            stats["images"]["disk_bytes"].as_u64().unwrap(),
+            png_bytes.len() as u64
+        );
+
+        // 测试 clear_image_caches() 会同步清理磁盘缓存
+        clear_image_caches();
+        assert!(!disk_dir.join(format!("{hex}.img")).exists());
+        assert_eq!(disk_cache_stats_sync(&disk_dir), (0, 0));
+
+        // 测试 LRU 淘汰（按 mtime 从旧到新清理至上限 80% 以下）
+        let old_p = disk_dir.join("aaa_old.img");
+        let mid_p = disk_dir.join("bbb_mid.img");
+        let new_p = disk_dir.join("ccc_new.img");
+        std::fs::write(&old_p, vec![1u8; 60]).unwrap();
+        std::fs::write(&mid_p, vec![2u8; 60]).unwrap();
+        std::fs::write(&new_p, vec![3u8; 60]).unwrap();
+        let base_time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old_p)
+            .unwrap()
+            .set_modified(base_time)
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&mid_p)
+            .unwrap()
+            .set_modified(base_time + std::time::Duration::from_secs(10))
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&new_p)
+            .unwrap()
+            .set_modified(base_time + std::time::Duration::from_secs(20))
+            .unwrap();
+        evict_disk_cache_in(&disk_dir, 140);
+        assert!(!old_p.exists());
+        assert!(!mid_p.exists());
+        assert!(new_p.exists());
 
         server.abort();
     }

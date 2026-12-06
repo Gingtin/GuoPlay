@@ -150,6 +150,12 @@ pub fn run() {
                 let _ = std::fs::create_dir_all(&dir);
                 // 上次选择的线路（设置 → 线路）与健康熔断表在启动时恢复
                 net::bind_base(&dir);
+                let cover_cache_base = app
+                    .path()
+                    .app_cache_dir()
+                    .ok()
+                    .unwrap_or_else(|| dir.clone());
+                media::bind_cover_cache_dir(&cover_cache_base);
                 crate::source_profile::bind(&dir);
                 crate::space::bind(&dir);
                 playback_log::bind(&dir);
