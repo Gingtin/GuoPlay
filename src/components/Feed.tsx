@@ -523,6 +523,7 @@ export default function Feed({
   useEffect(() => {
     if (prevLineScopeRef.current === lineScope) return;
     prevLineScopeRef.current = lineScope;
+    prewarmedKeysRef.current.clear();
     setPlayUrls({});
     setDetails({});
     setPosts({});
@@ -586,6 +587,7 @@ export default function Feed({
     if (prewarmedKeysRef.current.has(key)) return undefined;
     const tid = window.setTimeout(() => {
       if (prewarmedKeysRef.current.has(key)) return;
+      if (prewarmedKeysRef.current.size >= 120) prewarmedKeysRef.current.clear();
       prewarmedKeysRef.current.add(key);
       void api.prewarmEpisode(curId, nextEp.ep_num);
     }, 1500);
@@ -656,7 +658,7 @@ export default function Feed({
     if (!uid) return;
     const on = toggleFollowLocal(uid);
     toast(on ? `已关注 ${detail?.author?.name}` : "已取消关注", on ? "ok" : "info");
-    if (requireLogin()) api.follow(uid, on).catch(() => {});
+    if (restPoolAvailable && requireLogin()) api.follow(uid, on).catch(() => {});
   };
 
   const pickEp = useCallback((ep: number) => {
@@ -762,8 +764,9 @@ export default function Feed({
   /* 键盘快捷键 */
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (panel) { if (e.key === "Escape") setPanel(null); return; }
     switch (e.key) {
       case " ": e.preventDefault(); videoRef.current?.toggle(); break;
