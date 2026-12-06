@@ -495,18 +495,28 @@ fn request_ios_orientation(landscape: bool) {
                         let msg_responds: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool =
                             std::mem::transmute(objc_msgSend as *const ());
                         let count = msg0_usize(arr, sel_count);
+                        let mut updated = false;
                         for i in 0..count {
                             let scene = msg1_usize(arr, sel_at, i);
                             if !scene.is_null() && msg_responds(scene, sel_responds, sel_req) {
                                 msg2_ptr(scene, sel_req, prefs, std::ptr::null_mut());
+                                updated = true;
                             }
+                        }
+                        let sel_release = sel_registerName(b"release ".as_ptr() as *const c_char);
+                        msg1_void(prefs, sel_release);
+                        if updated {
+                            return;
                         }
                     }
                 }
+            } else if !prefs.is_null() {
+                let sel_release = sel_registerName(b"release ".as_ptr() as *const c_char);
+                msg1_void(prefs, sel_release);
             }
         }
 
-        // 2. Fallback: UIDevice setValue:forKey:@"orientation" + attemptRotationToDeviceOrientation
+        // 2. Fallback (iOS < 16): UIDevice setValue:forKey:@"orientation" + attemptRotationToDeviceOrientation
         let dev_cls = objc_getClass(b"UIDevice\0".as_ptr() as *const c_char);
         let num_cls = objc_getClass(b"NSNumber\0".as_ptr() as *const c_char);
         let str_cls = objc_getClass(b"NSString\0".as_ptr() as *const c_char);
@@ -574,7 +584,8 @@ pub async fn api_login(
     username: String,
     password: String,
 ) -> Result<Value, String> {
-    let origin = base();
+    let origin = state.rest_pool_origin()?;
+    let request_space = crate::space::active_space_id();
     let data = edge(
         &origin,
         "POST",
@@ -589,8 +600,8 @@ pub async fn api_login(
         .ok_or_else(|| "登录返回缺少 token".to_string())?
         .to_string();
     let user = data.get("user").cloned().unwrap_or(Value::Null);
-    if base() != origin {
-        return Err("登录期间线路已变化，请重新登录".into());
+    if crate::space::active_space_id() != request_space || base() != origin {
+        return Err("登录期间空间或线路已变化，请重新登录".into());
     }
     state.session.set(&origin, token, user.clone());
     Ok(json!({ "user": user }))
@@ -603,7 +614,8 @@ pub async fn api_register(
     password: String,
     email: String,
 ) -> Result<Value, String> {
-    let origin = base();
+    let origin = state.rest_pool_origin()?;
+    let request_space = crate::space::active_space_id();
     let mut body = json!({
         "username": username,
         "password": password,
@@ -626,8 +638,8 @@ pub async fn api_register(
         .ok_or_else(|| "注册返回缺少 token".to_string())?
         .to_string();
     let user = data.get("user").cloned().unwrap_or(Value::Null);
-    if base() != origin {
-        return Err("注册期间线路已变化，请重新登录".into());
+    if crate::space::active_space_id() != request_space || base() != origin {
+        return Err("注册期间空间或线路已变化，请重新登录".into());
     }
     state.session.set(&origin, token, user.clone());
     Ok(json!({ "user": user }))
@@ -635,7 +647,8 @@ pub async fn api_register(
 
 #[tauri::command]
 pub async fn api_logout(state: State<'_, Api>) -> Result<Value, String> {
-    let origin = base();
+    let origin = state.rest_pool_origin()?;
+    let request_space = crate::space::active_space_id();
     let token = state.session.token(&origin);
     let _ = edge(
         &origin,
@@ -645,17 +658,20 @@ pub async fn api_logout(state: State<'_, Api>) -> Result<Value, String> {
         token.as_deref(),
     )
     .await;
-    state.session.clear();
+    if crate::space::active_space_id() == request_space && base() == origin {
+        state.session.clear();
+    }
     Ok(json!({ "ok": true }))
 }
 
 #[tauri::command]
 pub async fn api_me(state: State<'_, Api>) -> Result<Value, String> {
-    let origin = base();
+    let origin = state.rest_pool_origin()?;
+    let request_space = crate::space::active_space_id();
     let token = state.session.token(&origin);
     let me = edge(&origin, "GET", "/api/account/me", None, token.as_deref()).await?;
-    if base() != origin {
-        return Err("读取账号期间线路已变化".into());
+    if crate::space::active_space_id() != request_space || base() != origin {
+        return Err("读取账号期间空间或线路已变化".into());
     }
     if let Some(token) = state.session.token(&origin) {
         state.session.set(&origin, token, me.clone());

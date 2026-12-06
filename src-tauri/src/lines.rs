@@ -133,9 +133,13 @@ pub async fn ensure_mirrors_cached() -> Vec<String> {
 }
 
 /// 可达性探测（并发 6 条一组）：识别质询页并将延迟/成败同步回写至 `line_health`。
+const PROBE_MAX_URLS: usize = 64;
+const MAX_PUBLISH_TEXT_BYTES: usize = 2 * 1024 * 1024;
+
 pub async fn probe(urls: Vec<String>) -> Value {
+    let bounded: Vec<String> = urls.into_iter().take(PROBE_MAX_URLS).collect();
     let mut out: Vec<Value> = Vec::new();
-    for chunk in urls.chunks(6) {
+    for chunk in bounded.chunks(6) {
         let mut handles = Vec::new();
         for u in chunk {
             let u = u.clone();
@@ -235,11 +239,21 @@ async fn probe_one(url: String) -> Value {
 }
 
 async fn get_text(url: &str) -> Result<String, String> {
-    let resp = crate::net::get(url, Duration::from_secs(12), None, None).await?;
+    let mut resp = crate::net::get(url, Duration::from_secs(12), None, None).await?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
-    resp.text().await.map_err(|e| crate::net::err_text(&e))
+    if resp.content_length().is_some_and(|n| n > MAX_PUBLISH_TEXT_BYTES as u64) {
+        return Err("发布页响应体积超出上限".to_string());
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| crate::net::err_text(&e))? {
+        if buf.len() + chunk.len() > MAX_PUBLISH_TEXT_BYTES {
+            return Err("发布页响应体积超出上限".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| "发布页内容不是有效的 UTF-8 文本".to_string())
 }
 
 /// 从 HTML 里挑出脚本地址（发布页只有一个 `publish.js?<版本>`）。
@@ -261,14 +275,10 @@ fn absolute(base: &str, rel: &str) -> String {
     if rel.starts_with("http://") || rel.starts_with("https://") {
         return rel.to_string();
     }
-    let origin = url::Url::parse(base)
-        .ok()
-        .map(|u| format!("{}://{}", u.scheme(), u.host_str().unwrap_or_default()));
-    match origin {
-        Some(o) if rel.starts_with('/') => format!("{o}{rel}"),
-        Some(o) => format!("{o}/{rel}"),
-        None => rel.to_string(),
-    }
+    url::Url::parse(base)
+        .and_then(|u| u.join(rel))
+        .map(|u| u.to_string())
+        .unwrap_or_else(|_| rel.to_string())
 }
 
 /// 取 JS 里 `var <name> = [ ... ]` 的字符串数组（去掉行尾 `//` 注释，但保留字符串里的 `//`）。

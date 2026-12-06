@@ -38,6 +38,7 @@ import kotlin.math.roundToLong
 class Media3PlayerController(
   private val activity: Activity,
   private val isTrustedOrigin: (String?) -> Boolean,
+  private val mediaProxyPortProvider: () -> Int,
 ) {
   private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -244,6 +245,13 @@ class Media3PlayerController(
     player = null
   }
 
+  fun destroy() {
+    release()
+    (container.parent as? ViewGroup)?.removeView(container)
+    isBoundToParent = false
+    webView = null
+  }
+
   private fun pauseForBackground() {
     val p = player ?: return
     if (p.isPlaying || p.playWhenReady) {
@@ -290,11 +298,12 @@ class Media3PlayerController(
     }
     val scheme = uri.scheme?.lowercase() ?: return null
     val host = uri.host?.lowercase() ?: return null
-    if (scheme == "https" && host.isNotEmpty()) {
-      return uri
-    }
-    if (scheme == "http" && (host == "127.0.0.1" || host == "localhost")) {
-      return uri
+    val proxyPort = mediaProxyPortProvider()
+    if (proxyPort in 1..65535 && scheme == "http" && host == "127.0.0.1" && uri.port == proxyPort) {
+      val path = uri.path.orEmpty()
+      if (path.endsWith("/hls") || path.endsWith("/seg")) {
+        return uri
+      }
     }
     return null
   }

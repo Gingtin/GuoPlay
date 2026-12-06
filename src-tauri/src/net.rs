@@ -1465,7 +1465,13 @@ pub async fn get_media_stream(
         .map_err(|_| MediaNetError::Busy)?
         .map_err(|_| MediaNetError::Busy)?;
 
-    let referer = format!("{}/", base());
+    let referer = matches!(
+        crate::space::current_provider(),
+        Some(crate::source_profile::ProviderConfig::RestPool { .. })
+    )
+    .then(base)
+    .filter(|origin| origin.starts_with("https://"))
+    .map(|origin| format!("{origin}/"));
     let kind = if identity_encoding {
         ClientKind::MediaStream
     } else {
@@ -1497,7 +1503,10 @@ pub async fn get_media_stream(
                         "hop": hop,
                     }),
                 );
-                let mut request = http.get(target.clone()).header("Referer", &referer);
+                let mut request = http.get(target.clone());
+                if let Some(ref r) = referer {
+                    request = request.header("Referer", r);
+                }
                 if let Some(r) = range {
                     request = request.header("Range", r);
                 }

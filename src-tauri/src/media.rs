@@ -474,7 +474,7 @@ fn rewrite_uri_attributes_into(
             out.push(',');
         }
         if let Some((key, value)) = attribute.split_once('=') {
-            if key.trim() == "URI" {
+            if key.trim().eq_ignore_ascii_case("URI") {
                 if let Some(uri) = value
                     .trim()
                     .strip_prefix('"')
@@ -598,7 +598,7 @@ fn rewrite_playlist(url: &str, text: &str, prefix: &str) -> String {
                 }
                 continue;
             }
-            if line.contains("URI=\"") {
+            if line.contains('=') && line.to_ascii_uppercase().contains("URI") {
                 // KEY/MAP/MEDIA/SESSION-KEY/PART/PRELOAD-HINT 等 URI 都必须经过目标检查（单遍扫描改写）。
                 rewrite_uri_attributes_into(base_parsed.as_ref(), url, line, prefix, &mut out);
             } else {

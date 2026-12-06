@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Serialize;
 use std::convert::Infallible;
 use std::net::TcpListener as StdTcpListener;
@@ -205,19 +205,26 @@ pub fn spawn_server() {
     });
 }
 
+const MAX_PROXY_CONNECTIONS: usize = 128;
+
 async fn run_accept_loop(
     listener: tokio::net::TcpListener,
     port: u16,
     token: String,
     base: String,
 ) {
+    let conn_limit = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_PROXY_CONNECTIONS));
     loop {
         match listener.accept().await {
             Ok((stream, _addr)) => {
+                let Ok(permit) = conn_limit.clone().acquire_owned().await else {
+                    break;
+                };
                 let _ = stream.set_nodelay(true);
                 let token = token.clone();
                 let base = base.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let io = TokioIo::new(stream);
                     let service = service_fn(move |req: Request<Incoming>| {
                         let token = token.clone();
@@ -229,7 +236,9 @@ async fn run_accept_loop(
                         }
                     });
                     let _ = http1::Builder::new()
+                        .timer(TokioTimer::new())
                         .keep_alive(true)
+                        .header_read_timeout(Duration::from_secs(10))
                         .serve_connection(io, service)
                         .await;
                 });

@@ -38,6 +38,16 @@ pub extern "system" fn Java_io_guoplay_app_MainActivity_nativeTrimMediaCache(
     media::clear_caches();
 }
 
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_io_guoplay_app_MainActivity_nativeMediaProxyPort(
+    _env: *mut std::ffi::c_void,
+    _thiz: *mut std::ffi::c_void,
+) -> i32 {
+    media_proxy::self_port().map(i32::from).unwrap_or(0)
+}
+
 fn allowed_dev_host(host: &str) -> bool {
     if matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]") {
         return true;
@@ -55,7 +65,7 @@ fn allowed_dev_host(host: &str) -> bool {
 pub(crate) fn allowed_frontend_origin(origin: &str) -> bool {
     if matches!(
         origin,
-        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost" | "null"
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
     ) {
         return true;
     }
@@ -174,7 +184,8 @@ pub fn run() {
             tauri::plugin::Builder::<_, ()>::new("navigation-guard")
                 .on_navigation(|_webview, url| {
                     (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                        || allowed_frontend_origin(&url.origin().ascii_serialization())
+                        || (matches!(url.scheme(), "http" | "https")
+                            && allowed_frontend_origin(&url.origin().ascii_serialization()))
                         || (!network_policy::strict_security()
                             && matches!(url.scheme(), "http" | "https"))
                 })
@@ -196,10 +207,9 @@ pub fn run() {
                 let origin_kind = match request_origin.as_deref() { None => "missing", Some("null") => "null", Some(origin) if allowed_frontend_origin(origin) => "app", _ => "other" };
                 playback_log::record("protocol.request", serde_json::json!({"resource": resource, "route": route, "method": request.method().as_str(), "range": range, "origin_kind": origin_kind}));
             }
-            if network_policy::strict_security()
-                && request_origin
-                    .as_deref()
-                    .is_some_and(|origin| !allowed_frontend_origin(origin))
+            if request_origin
+                .as_deref()
+                .is_some_and(|origin| !allowed_frontend_origin(origin))
             {
                 playback_log::record("security.origin_denied", serde_json::json!({"origin_null": request_origin.as_deref() == Some("null")}));
                 responder.respond(
@@ -232,11 +242,6 @@ pub fn run() {
                         .insert("Access-Control-Allow-Origin", origin);
                     resp.headers_mut()
                         .insert("Vary", tauri::http::HeaderValue::from_static("Origin"));
-                } else {
-                    resp.headers_mut().insert(
-                        "Access-Control-Allow-Origin",
-                        tauri::http::HeaderValue::from_static("*"),
-                    );
                 }
                 responder.respond(resp);
             });

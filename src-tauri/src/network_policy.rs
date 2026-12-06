@@ -365,6 +365,15 @@ pub async fn resolve_configured_api_host(
     if addrs.is_empty() {
         return Err("目标没有可用的 DNS 地址".into());
     }
+    if addrs.iter().any(|addr| {
+        let is_loopback = match addr.ip() {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        };
+        is_loopback && crate::media_proxy::is_self_port(addr.port())
+    }) {
+        return Err("禁止访问应用本地媒体代理自身端口".into());
+    }
     if strict
         && addrs
             .iter()

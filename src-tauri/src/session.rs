@@ -85,7 +85,20 @@ impl SessionStore {
         let snapshot = lock_unpoisoned(&self.current).clone();
         if let Some(path) = lock_unpoisoned(&self.file).as_ref() {
             if let Ok(text) = serde_json::to_string_pretty(&snapshot) {
-                let _ = std::fs::write(path, text);
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let temp = path.with_extension("json.tmp");
+                if std::fs::write(&temp, text)
+                    .and_then(|_| std::fs::rename(&temp, path))
+                    .is_ok()
+                {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                    }
+                }
             }
         }
     }

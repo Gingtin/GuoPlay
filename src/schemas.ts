@@ -361,12 +361,19 @@ export function sanitizeRankItems(data: unknown): RankItem[] {
   return schema.parse(data) as RankItem[];
 }
 
+const MAX_POST_HOT_CACHE = 500;
 const postHotCache = new Map<string, number>();
 
 /** 记住列表页中的吃瓜帖子热度，供详情接口缺省 `hot` 时兜底展示 */
 export function rememberPostHot(lineKey: string, id: number, hot?: number): void {
   if (!id || !hot || hot <= 0) return;
-  postHotCache.set(`${lineKey || "default"}:${id}`, hot);
+  const key = `${lineKey || "default"}:${id}`;
+  if (postHotCache.has(key)) postHotCache.delete(key);
+  postHotCache.set(key, hot);
+  if (postHotCache.size > MAX_POST_HOT_CACHE) {
+    const oldest = postHotCache.keys().next().value;
+    if (oldest !== undefined) postHotCache.delete(oldest);
+  }
 }
 
 /** 读取列表页缓存的吃瓜帖子热度 */

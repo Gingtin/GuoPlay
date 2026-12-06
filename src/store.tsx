@@ -365,10 +365,10 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
     }
     applyTheme(theme);
     set({
-      ...persisted,
-      muted: resolveInitialMuted(persisted),
-      theme,
-      homeMode,
+      ...(resetRuntime ? persisted : {}),
+      ...(resetRuntime ? { muted: resolveInitialMuted(persisted) } : {}),
+      theme: resetRuntime ? theme : previous.theme,
+      homeMode: resetRuntime ? homeMode : previous.homeMode,
       lineBase: nextLineBase,
       sourceEpoch: nextEpoch,
       sourceProfile: profile,
@@ -377,15 +377,19 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       sourceConfigured: profile.configured,
       restPoolAvailable: profile.configured && providerType === "rest-pool",
       user: resetRuntime ? null : previous.user,
-      tab: "home",
-      stack: [],
-      loginOpen: false,
-      theater: false,
-      fs: false,
-      clean: false,
-      controlsLocked: false,
-      sleepTimerMinutes: null,
-      sleepTimerDeadline: null,
+      ...(resetRuntime
+        ? {
+            tab: "home" as Tab,
+            stack: [],
+            loginOpen: false,
+            theater: false,
+            fs: false,
+            clean: false,
+            controlsLocked: false,
+            sleepTimerMinutes: null,
+            sleepTimerDeadline: null,
+          }
+        : {}),
     });
     if (resetRuntime && profile.configured && providerType === "rest-pool") {
       void api.me().then((user) => {
@@ -647,14 +651,14 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
         ? obj.favs.filter((x): x is number => typeof x === "number" && Number.isFinite(x))
         : [];
       const addedFavs = Array.from(new Set(rawFavs)).filter((id) => !existingFavSet.has(id));
-      const newFavs = [...addedFavs, ...s.favs];
+      const newFavs = [...addedFavs, ...s.favs].slice(0, 2000);
 
       const existingFollowSet = new Set(s.follows);
       const rawFollows = Array.isArray(obj.follows)
         ? obj.follows.filter((x): x is number => typeof x === "number" && Number.isFinite(x))
         : [];
       const addedFollows = Array.from(new Set(rawFollows)).filter((uid) => !existingFollowSet.has(uid));
-      const newFollows = [...addedFollows, ...s.follows];
+      const newFollows = [...addedFollows, ...s.follows].slice(0, 2000);
 
       const existingSearchSet = new Set(s.searchHist);
       const rawSearch = Array.isArray(obj.searchHist)

@@ -43,6 +43,15 @@ class MainActivity : TauriActivity() {
 
   private external fun nativeRefreshNetwork()
   private external fun nativeTrimMediaCache()
+  private external fun nativeMediaProxyPort(): Int
+
+  private fun safeMediaProxyPort(): Int {
+    return try {
+      nativeMediaProxyPort()
+    } catch (_: UnsatisfiedLinkError) {
+      0
+    }
+  }
 
   private fun safeRefreshNetwork() {
     try {
@@ -255,7 +264,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     currentWebView = webView
     webView.setBackgroundColor(Color.TRANSPARENT)
-    val media3 = media3Controller ?: Media3PlayerController(this, ::isTrustedAppOrigin).also {
+    val media3 = media3Controller ?: Media3PlayerController(this, ::isTrustedAppOrigin, ::safeMediaProxyPort).also {
       media3Controller = it
     }
     media3.attachWebView(webView)
@@ -363,8 +372,9 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
-    media3Controller?.release()
+    media3Controller?.destroy()
     media3Controller = null
+    currentWebView = null
     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val cm = connectivityManager
     val cb = networkCallback

@@ -5,6 +5,8 @@ use std::path::Path;
 use std::sync::Mutex;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
 
+const MAX_DEBUG_LOG_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_DEBUG_MSG_CHARS: usize = 65_536;
 static DEBUG_WRITER: Mutex<()> = Mutex::new(());
 
 fn format_utc(at: OffsetDateTime) -> Result<String, String> {
@@ -22,7 +24,8 @@ pub(crate) fn append_debug(dir: &Path, message: &str) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "无法创建日志目录")?;
     let at = utc_timestamp()?;
     let prefix = format!("[{at}] [pid={}] ", std::process::id());
-    let sanitized = crate::media_proxy::redact_token(message);
+    let bounded: String = message.chars().take(MAX_DEBUG_MSG_CHARS).collect();
+    let sanitized = crate::media_proxy::redact_token(&bounded);
     let mut record = String::new();
     // Stamp continuation lines too, including stack traces, HTML errors and pretty JSON.
     for line in sanitized.lines() {
@@ -34,27 +37,37 @@ pub(crate) fn append_debug(dir: &Path, message: &str) -> Result<(), String> {
         record.push_str(&prefix);
         record.push('\n');
     }
+    let path = dir.join("debug.log");
+    if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) + record.len() as u64 > MAX_DEBUG_LOG_BYTES
+    {
+        let previous = dir.join("debug.previous.log");
+        let _ = fs::remove_file(&previous);
+        let _ = fs::rename(&path, &previous);
+    }
     OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("debug.log"))
+        .open(&path)
         .and_then(|mut f| f.write_all(record.as_bytes()))
         .map_err(|_| "无法写入调试日志".to_string())
 }
 
 pub(crate) fn clear_debug(dir: &Path) -> Result<(), String> {
     let _writer = DEBUG_WRITER.lock().map_err(|_| "日志锁失败")?;
-    let path = dir.join("debug.log");
-    if path.exists() {
-        fs::remove_file(&path).map_err(|_| "无法清理调试日志")?;
+    for name in ["debug.log", "debug.previous.log"] {
+        let path = dir.join(name);
+        if path.exists() {
+            fs::remove_file(&path).map_err(|_| "无法清理调试日志")?;
+        }
     }
     Ok(())
 }
 
 pub(crate) fn debug_log_bytes(dir: &Path) -> u64 {
-    fs::metadata(dir.join("debug.log"))
-        .map(|m| m.len())
-        .unwrap_or(0)
+    ["debug.log", "debug.previous.log"]
+        .iter()
+        .map(|name| fs::metadata(dir.join(name)).map(|m| m.len()).unwrap_or(0))
+        .sum()
 }
 
 #[cfg(test)]
