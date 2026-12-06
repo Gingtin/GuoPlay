@@ -281,9 +281,25 @@ pub fn check_addresses(addrs: &[SocketAddr]) -> Result<(), String> {
     check_addresses_with_mode(addrs, strict_security())
 }
 
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+fn is_self_media_proxy_addr(addr: SocketAddr) -> bool {
+    is_loopback_ip(addr.ip()) && crate::media_proxy::is_self_port(addr.port())
+}
+
 pub fn check_addresses_with_mode(addrs: &[SocketAddr], strict: bool) -> Result<(), String> {
     if addrs.is_empty() {
         return Err("目标没有可用的 DNS 地址".into());
+    }
+    if addrs.iter().any(|addr| is_self_media_proxy_addr(*addr)) {
+        return Err("禁止请求本地媒体代理端口".into());
     }
     if strict {
         // 混合公私网答案整体拒绝，不能让连接器回退到私网地址。
@@ -327,6 +343,9 @@ pub async fn resolve_host(host: &str, port: u16, strict: bool) -> Result<Vec<Soc
     .collect();
     sort_ipv6_first(&mut addrs);
     addrs.dedup();
+    if addrs.iter().any(|addr| is_self_media_proxy_addr(*addr)) {
+        return Err("禁止请求本地媒体代理端口".into());
+    }
     check_addresses_with_mode(&addrs, strict)?;
     Ok(addrs)
 }
@@ -365,13 +384,7 @@ pub async fn resolve_configured_api_host(
     if addrs.is_empty() {
         return Err("目标没有可用的 DNS 地址".into());
     }
-    if addrs.iter().any(|addr| {
-        let is_loopback = match addr.ip() {
-            IpAddr::V4(v4) => v4.is_loopback(),
-            IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
-        };
-        is_loopback && crate::media_proxy::is_self_port(addr.port())
-    }) {
+    if addrs.iter().any(|addr| is_self_media_proxy_addr(*addr)) {
         return Err("禁止访问应用本地媒体代理自身端口".into());
     }
     if strict
@@ -603,5 +616,24 @@ mod tests {
         assert!(parse_target_with_mode("http://[::1]:54321/tok/hls?u=a", false).is_err());
         assert!(parse_target_with_mode("http://localhost:54321/tok/hls?u=a", false).is_err());
         assert!(parse_target_with_mode("http://127.0.0.1:54322/other", false).is_ok());
+    }
+
+    #[tokio::test]
+    async fn compatible_mode_dns_rejects_self_media_proxy_port_on_loopback() {
+        let _self_guard = crate::media_proxy::guard_test_self_port(54323);
+        let v4_self: SocketAddr = "127.0.0.1:54323".parse().unwrap();
+        let v6_self: SocketAddr = "[::1]:54323".parse().unwrap();
+        let v4_mapped_self: SocketAddr = "[::ffff:127.0.0.1]:54323".parse().unwrap();
+        let v4_other: SocketAddr = "127.0.0.1:54324".parse().unwrap();
+
+        assert!(check_addresses_with_mode(&[v4_self], false).is_err());
+        assert!(check_addresses_with_mode(&[v6_self], false).is_err());
+        assert!(check_addresses_with_mode(&[v4_mapped_self], false).is_err());
+        assert!(check_addresses_with_mode(&[v4_other], false).is_ok());
+
+        assert!(resolve_host("127.0.0.1", 54323, false).await.is_err());
+        assert!(resolve_host("::1", 54323, false).await.is_err());
+        assert!(resolve_host("localhost", 54323, false).await.is_err());
+        assert!(resolve_host("127.0.0.1", 54324, false).await.is_ok());
     }
 }

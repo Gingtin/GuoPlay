@@ -254,28 +254,24 @@ impl MediaNetError {
 
 struct SafeDnsResolver {
     strict: bool,
-    configured_api: Option<(String, u16)>,
+    target: (String, u16),
+    configured_api: bool,
 }
 
 impl reqwest::dns::Resolve for SafeDnsResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_string();
         let strict = self.strict;
-        let configured_api = self.configured_api.clone();
+        let matches_target = self.target.0.eq_ignore_ascii_case(&host);
+        let port = if matches_target { self.target.1 } else { 0 };
+        let configured_api = self.configured_api && matches_target;
         Box::pin(async move {
-            let port = configured_api
-                .as_ref()
-                .filter(|(allowed_host, _)| allowed_host.eq_ignore_ascii_case(&host))
-                .map(|(_, port)| *port);
-            let addrs = if let Some(port) = port {
-                resolve_dns_cached(&host, port, strict, true).await
-            } else {
-                resolve_dns_cached(&host, 0, strict, false).await
-            }
-            .map_err(|msg| {
-                Box::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg))
-                    as Box<dyn std::error::Error + Send + Sync>
-            })?;
+            let addrs = resolve_dns_cached(&host, port, strict, configured_api)
+                .await
+                .map_err(|msg| {
+                    Box::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg))
+                        as Box<dyn std::error::Error + Send + Sync>
+                })?;
             let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
             Ok(iter)
         })
@@ -290,12 +286,13 @@ impl reqwest::dns::Resolve for SafeDnsResolver {
 ///   仅保留 `connect_timeout(10s)` + `read_timeout(15s)` + `pool_idle_timeout(45s)`
 ///   + `pool_max_idle_per_host` + `tcp_keepalive(30s)`；其中 `MediaStream` 关闭自动解压，
 ///     确保上游字节流与 `Content-Length`/`Content-Range` 完全一致。
-/// * 当 `strict && proxy_override().is_none()` 时注入动态 `SafeDnsResolver`，保持 10 分钟连接池寿命的同时
-///   按 30 秒 TTL 刷新 DNS 与 SSRF 校验。
+/// * 当 `proxy_override().is_none()` 时在严格与兼容模式下均注入动态 `SafeDnsResolver`，
+///   保持 10 分钟连接池寿命的同时按 30 秒 TTL 刷新 DNS 与 SSRF/本地代理端口校验。
 fn build_client(
     kind: ClientKind,
     strict: bool,
-    configured_api: Option<(String, u16)>,
+    target: (String, u16),
+    configured_api: bool,
 ) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent(UA)
@@ -329,9 +326,10 @@ fn build_client(
         // 错误信息不能含原始代理 URL（其中可能有用户名/密码）。
         let proxy = reqwest::Proxy::all(&p).map_err(|_| "GUOPLAY_PROXY 配置无效（已隐藏原始值）")?;
         builder = builder.proxy(proxy);
-    } else if strict {
+    } else {
         builder = builder.dns_resolver(Arc::new(SafeDnsResolver {
             strict,
+            target,
             configured_api,
         }));
     }
@@ -423,11 +421,9 @@ async fn client_for_kind(
     let (target, configured_api) = if let Some(base_raw) = configured_base {
         let base = url::Url::parse(base_raw).map_err(|_| "内容服务地址无效")?;
         let target = network_policy::parse_configured_api_target(raw, &base, strict)?;
-        let host = target.host_str().ok_or("目标缺少主机名")?.to_string();
-        let port = target.port_or_known_default().ok_or("目标端口无效")?;
-        (target, Some((host, port)))
+        (target, true)
     } else {
-        (network_policy::parse_target_with_mode(raw, strict)?, None)
+        (network_policy::parse_target_with_mode(raw, strict)?, false)
     };
     let host = target.host_str().ok_or("目标缺少主机名")?;
     let port = target.port_or_known_default().ok_or("目标端口无效")?;
@@ -438,7 +434,12 @@ async fn client_for_kind(
             return Ok((target, http));
         }
     }
-    let http = Arc::new(build_client(kind, strict, configured_api)?);
+    let http = Arc::new(build_client(
+        kind,
+        strict,
+        (host.to_string(), port),
+        configured_api,
+    )?);
     let now = Instant::now();
     let mut cache = CLIENTS.lock().map_err(|_| "HTTP 客户端锁失败")?;
     let http = cached_client(&cache, &key, now).unwrap_or(http);
@@ -2148,6 +2149,29 @@ mod tests {
         assert_eq!(ok2, "hello");
 
         let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn safe_dns_resolver_blocks_self_port_in_compatible_mode() {
+        use reqwest::dns::Resolve;
+        use std::str::FromStr;
+
+        let _self_guard = crate::media_proxy::guard_test_self_port(54325);
+        let resolver = SafeDnsResolver {
+            strict: false,
+            target: ("localhost".to_string(), 54325),
+            configured_api: false,
+        };
+        let name = reqwest::dns::Name::from_str("localhost").unwrap();
+        assert!(resolver.resolve(name).await.is_err());
+
+        let allowed_resolver = SafeDnsResolver {
+            strict: false,
+            target: ("localhost".to_string(), 54326),
+            configured_api: false,
+        };
+        let name_ok = reqwest::dns::Name::from_str("localhost").unwrap();
+        assert!(allowed_resolver.resolve(name_ok).await.is_ok());
     }
 
     /// 手动跑：`cargo test --lib -- --ignored net::tests::diag -- --nocapture`
