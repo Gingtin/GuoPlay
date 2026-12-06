@@ -123,6 +123,10 @@ pub struct MediaDecryptConfig {
     pub enabled: bool,
     #[serde(default = "default_decrypt_mode")]
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iv: Option<String>,
 }
 
 impl Default for MediaDecryptConfig {
@@ -130,7 +134,37 @@ impl Default for MediaDecryptConfig {
         Self {
             enabled: false,
             mode: default_decrypt_mode(),
+            key: None,
+            iv: None,
         }
+    }
+}
+
+fn parse_decrypt_16_bytes(raw: Option<&str>, label: &str) -> Result<[u8; 16], String> {
+    let text = raw
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("启用 AES-CBC 封面解密时必须提供 16 字节 {label}"))?;
+    let bytes = text.as_bytes();
+    if bytes.len() != 16 {
+        return Err(format!(
+            "封面解密 {label} 必须为 16 字节（当前 {} 字节）",
+            bytes.len()
+        ));
+    }
+    let mut out = [0u8; 16];
+    out.copy_from_slice(bytes);
+    Ok(out)
+}
+
+impl MediaDecryptConfig {
+    pub fn resolved_key_iv(&self) -> Option<([u8; 16], [u8; 16])> {
+        if !self.enabled || self.mode != "aes-cbc" {
+            return None;
+        }
+        let key = parse_decrypt_16_bytes(self.key.as_deref(), "key").ok()?;
+        let iv = parse_decrypt_16_bytes(self.iv.as_deref(), "iv").ok()?;
+        Some((key, iv))
     }
 }
 
@@ -268,6 +302,28 @@ impl ProviderConfig {
                 }
                 if !matches!(media_decrypt.mode.as_str(), "none" | "aes-cbc") {
                     return Err("不支持的媒体解密模式".to_string());
+                }
+                if media_decrypt.enabled {
+                    if media_decrypt.mode != "aes-cbc" {
+                        return Err("启用媒体解密时必须使用 aes-cbc 模式".to_string());
+                    }
+                    parse_decrypt_16_bytes(media_decrypt.key.as_deref(), "key")?;
+                    parse_decrypt_16_bytes(media_decrypt.iv.as_deref(), "iv")?;
+                } else {
+                    if media_decrypt
+                        .key
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                    {
+                        parse_decrypt_16_bytes(media_decrypt.key.as_deref(), "key")?;
+                    }
+                    if media_decrypt
+                        .iv
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                    {
+                        parse_decrypt_16_bytes(media_decrypt.iv.as_deref(), "iv")?;
+                    }
                 }
             }
         }
@@ -457,5 +513,41 @@ mod tests {
             *publish_page = Some("https://127.0.0.1/pub".to_string());
         }
         assert!(private_publish.validate().is_err());
+    }
+
+    #[test]
+    fn media_decrypt_validates_16_byte_key_and_iv() {
+        let mut missing = sample();
+        if let ProviderConfig::RestPool { media_decrypt, .. } = &mut missing.spaces[0].provider {
+            *media_decrypt = MediaDecryptConfig {
+                enabled: true,
+                mode: "aes-cbc".to_string(),
+                key: None,
+                iv: None,
+            };
+        }
+        assert!(missing.validate().is_err());
+
+        let mut bad_len = sample();
+        if let ProviderConfig::RestPool { media_decrypt, .. } = &mut bad_len.spaces[0].provider {
+            *media_decrypt = MediaDecryptConfig {
+                enabled: true,
+                mode: "aes-cbc".to_string(),
+                key: Some("short-key".to_string()),
+                iv: Some("0123456789abcdef".to_string()),
+            };
+        }
+        assert!(bad_len.validate().is_err());
+
+        let mut valid = sample();
+        if let ProviderConfig::RestPool { media_decrypt, .. } = &mut valid.spaces[0].provider {
+            *media_decrypt = MediaDecryptConfig {
+                enabled: true,
+                mode: "aes-cbc".to_string(),
+                key: Some("0123456789abcdef".to_string()),
+                iv: Some("fedcba9876543210".to_string()),
+            };
+        }
+        assert!(valid.validate().is_ok());
     }
 }

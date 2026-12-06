@@ -59,7 +59,7 @@ impl Api {
         self.session.bind(dir.clone());
         crate::line_health::bind_space(&space_id, &dir);
         crate::net::bind_space(&dir);
-        crate::media::set_image_decryption_enabled(crate::space::image_decryption_enabled());
+        crate::media::set_image_decryption_config(crate::space::image_decryption_config());
         Ok(dir)
     }
 }
@@ -503,7 +503,7 @@ fn request_ios_orientation(landscape: bool) {
                                 updated = true;
                             }
                         }
-                        let sel_release = sel_registerName(b"release ".as_ptr() as *const c_char);
+                        let sel_release = sel_registerName(b"release\0".as_ptr() as *const c_char);
                         msg1_void(prefs, sel_release);
                         if updated {
                             return;
@@ -511,7 +511,7 @@ fn request_ios_orientation(landscape: bool) {
                     }
                 }
             } else if !prefs.is_null() {
-                let sel_release = sel_registerName(b"release ".as_ptr() as *const c_char);
+                let sel_release = sel_registerName(b"release\0".as_ptr() as *const c_char);
                 msg1_void(prefs, sel_release);
             }
         }

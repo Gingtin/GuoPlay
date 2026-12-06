@@ -36,7 +36,9 @@
         ],
         "mediaDecrypt": {
           "enabled": false,
-          "mode": "none"
+          "mode": "none",
+          "key": "",
+          "iv": ""
         }
       }
     }

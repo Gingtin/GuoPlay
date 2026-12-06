@@ -97,13 +97,10 @@ pub fn trusted_auth_origins() -> Option<Vec<String>> {
     }
 }
 
-pub fn image_decryption_enabled() -> bool {
+pub fn image_decryption_config() -> Option<([u8; 16], [u8; 16])> {
     match current_provider() {
-        Some(ProviderConfig::RestPool { media_decrypt, .. }) => {
-            media_decrypt.enabled && media_decrypt.mode == "aes-cbc"
-        }
-        Some(ProviderConfig::StandardContent { .. }) => false,
-        None => true,
+        Some(ProviderConfig::RestPool { media_decrypt, .. }) => media_decrypt.resolved_key_iv(),
+        Some(ProviderConfig::StandardContent { .. }) | None => None,
     }
 }
 

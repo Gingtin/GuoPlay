@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::SystemTime;
@@ -77,9 +77,6 @@ fn boxed_stream(guarded: PermitStream) -> ProxyBody {
 pub const LOCAL_ORIGIN: &str = "http://guoplay.localhost";
 #[cfg(not(any(target_os = "windows", target_os = "android")))]
 pub const LOCAL_ORIGIN: &str = "guoplay://localhost";
-
-const IMG_KEY: &[u8] = b"f5d965df75336270";
-const IMG_IV: &[u8] = b"97b60394abc2fbe1";
 
 static CACHE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -456,23 +453,25 @@ static SEG_FLIGHT: Lazy<SingleFlight<SegFlightOutcome>> = Lazy::new(SingleFlight
 
 /* ───────────────────────── AES ───────────────────────── */
 
-static IMAGE_DECRYPTION: AtomicBool = AtomicBool::new(true);
+type DecryptKeyIv = ([u8; 16], [u8; 16]);
+static IMAGE_DECRYPT_CONFIG: Lazy<RwLock<Option<DecryptKeyIv>>> = Lazy::new(|| RwLock::new(None));
 
-pub fn set_image_decryption_enabled(enabled: bool) {
-    IMAGE_DECRYPTION.store(enabled, Ordering::Relaxed);
+pub fn set_image_decryption_config(config: Option<DecryptKeyIv>) {
+    if let Ok(mut guard) = IMAGE_DECRYPT_CONFIG.write() {
+        *guard = config;
+    }
 }
 
-fn image_decryption_enabled() -> bool {
-    IMAGE_DECRYPTION.load(Ordering::Relaxed)
+fn image_decryption_config() -> Option<DecryptKeyIv> {
+    IMAGE_DECRYPT_CONFIG.read().ok().and_then(|guard| *guard)
 }
 
-fn aes_cbc_decrypt(data: &[u8]) -> Option<Vec<u8>> {
+fn aes_cbc_decrypt(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Option<Vec<u8>> {
     if data.is_empty() || !data.len().is_multiple_of(16) {
         return None;
     }
-    let cipher = Aes128::new_from_slice(IMG_KEY).ok()?;
-    let mut prev = [0u8; 16];
-    prev.copy_from_slice(IMG_IV);
+    let cipher = Aes128::new_from_slice(key).ok()?;
+    let mut prev = *iv;
     let mut out = Vec::with_capacity(data.len());
     for chunk in data.chunks(16) {
         let mut ct = [0u8; 16];
@@ -523,7 +522,7 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
         return Ok((kind.to_string(), hit));
     }
     let url_owned = url.to_string();
-    let decrypt = image_decryption_enabled();
+    let decrypt_cfg = image_decryption_config();
     IMG_FLIGHT
         .run(url_owned.clone(), move || async move {
             if let Some(hit) = cache_get(&IMG_CACHE, &url_owned) {
@@ -546,8 +545,8 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
             let (_, bytes) = fetch_bytes_lane(&url_owned, MediaLane::Image).await?;
             let plain = if image_kind(&bytes).is_some() {
                 bytes
-            } else if decrypt {
-                let dec = aes_cbc_decrypt(&bytes)
+            } else if let Some((key, iv)) = decrypt_cfg {
+                let dec = aes_cbc_decrypt(&bytes, &key, &iv)
                     .ok_or_else(|| MediaNetError::Upstream("封面解密失败".to_string()))?;
                 strip_padding(dec)
             } else {
@@ -2050,20 +2049,22 @@ pub(crate) mod tests {
         assert!(!body.contains("URI=\"key.bin"), "key uri left relative");
     }
 
-    /// 离线回归：用已知明文 + 项目内置 key/IV 构造密文，验证解密、去填充与类型识别。
+    /// 离线回归：用已知明文 + 外部传入 key/IV 构造密文，验证解密、去填充与类型识别。
     /// 真实封面抓取那条仍保留为 `#[ignore]` 联网测试。
     #[test]
     fn cover_decrypt_roundtrip() {
         use aes::cipher::BlockEncrypt;
+
+        let test_key: &[u8; 16] = b"0123456789abcdef";
+        let test_iv: &[u8; 16] = b"fedcba9876543210";
 
         let plain = b"\xFF\xD8\xFF\xE0cover-payload-for-test".to_vec();
         let mut buf = plain.clone();
         let pad = 16 - plain.len() % 16;
         buf.extend(std::iter::repeat_n(pad as u8, pad));
 
-        let cipher = Aes128::new_from_slice(IMG_KEY).expect("key");
-        let mut prev = [0u8; 16];
-        prev.copy_from_slice(IMG_IV);
+        let cipher = Aes128::new_from_slice(test_key).expect("key");
+        let mut prev = *test_iv;
         let mut encrypted = Vec::with_capacity(buf.len());
         for chunk in buf.chunks(16) {
             let mut block = [0u8; 16];
@@ -2077,7 +2078,7 @@ pub(crate) mod tests {
             prev = out_block;
         }
 
-        let decrypted = aes_cbc_decrypt(&encrypted).expect("decrypt");
+        let decrypted = aes_cbc_decrypt(&encrypted, test_key, test_iv).expect("decrypt");
         let stripped = strip_padding(decrypted);
         assert_eq!(stripped, plain);
         assert_eq!(image_kind(&stripped), Some("image/jpeg"));
