@@ -382,6 +382,23 @@ pub fn bind(dir: &Path) {
     set_profile(loaded);
 }
 
+fn remove_space_lock_and_session(space_dir: &Path) {
+    let _ = std::fs::remove_file(space_dir.join("pin.json"));
+    let _ = std::fs::remove_file(space_dir.join("pin.json.tmp"));
+    let _ = std::fs::remove_file(space_dir.join("session.json"));
+    if let Ok(entries) = std::fs::read_dir(space_dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("session.json.tmp"))
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
     if text.len() > MAX_PROFILE_BYTES {
         return Err("数据源配置文件过大".to_string());
@@ -389,6 +406,7 @@ pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
     let profile: SourceProfile =
         serde_json::from_str(text).map_err(|_| "数据源配置 JSON 格式无效".to_string())?;
     profile.validate()?;
+    let prev_profile = current_profile();
     let path = dir.join(PROFILE_FILE);
     std::fs::create_dir_all(dir).map_err(|_| "无法创建应用数据目录".to_string())?;
     let temp = path.with_extension("json.tmp");
@@ -400,12 +418,38 @@ pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
+    for space in &profile.spaces {
+        let was_locked = prev_profile
+            .as_ref()
+            .and_then(|prev| prev.spaces.iter().find(|s| s.id == space.id))
+            .is_some_and(|s| s.locked);
+        let space_dir = dir.join("spaces").join(&space.id);
+        let pin_file = space_dir.join("pin.json");
+        if !space.locked && (was_locked || pin_file.exists()) {
+            remove_space_lock_and_session(&space_dir);
+        }
+    }
     set_profile(Some(profile));
     Ok(())
 }
 
+/// 导出当前数据源配置；未处于当前激活（已解锁）状态的加密空间会脱敏 `authHeader` 与媒体解密密钥/IV。
 pub fn export_json() -> Result<String, String> {
-    let profile = current_profile().ok_or_else(|| "尚未导入数据源".to_string())?;
+    let mut profile = current_profile().ok_or_else(|| "尚未导入数据源".to_string())?;
+    let active_id = crate::space::active_space_id();
+    for space in &mut profile.spaces {
+        if space.locked && space.id != active_id {
+            match &mut space.provider {
+                ProviderConfig::StandardContent { auth_header, .. } => {
+                    *auth_header = None;
+                }
+                ProviderConfig::RestPool { media_decrypt, .. } => {
+                    media_decrypt.key = None;
+                    media_decrypt.iv = None;
+                }
+            }
+        }
+    }
     serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())
 }
 
@@ -549,5 +593,179 @@ mod tests {
             };
         }
         assert!(valid.validate().is_ok());
+    }
+
+    #[test]
+    fn import_json_downgrading_locked_space_clears_pin_and_session() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "guoplay-profile-downgrade-{}-{unique}",
+            std::process::id()
+        ));
+        let _guard = crate::space::test_runtime_guard(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let locked_json = include_str!("../../source-profile.example.json");
+        import_json(&dir, locked_json).unwrap();
+        crate::space::bind(&dir);
+        crate::space::set_pin("private", "1234", None).unwrap();
+
+        let private_dir = dir.join("spaces").join("private");
+        std::fs::write(private_dir.join("session.json"), r#"{"token":"secret"}"#).unwrap();
+        std::fs::write(private_dir.join("session.json.tmp1"), r#"{"token":"secret"}"#).unwrap();
+        assert!(private_dir.join("pin.json").exists());
+
+        let mut downgraded: SourceProfile = serde_json::from_str(locked_json).unwrap();
+        downgraded.spaces[1].locked = false;
+        let downgraded_json = serde_json::to_string(&downgraded).unwrap();
+        import_json(&dir, &downgraded_json).unwrap();
+
+        assert!(!private_dir.join("pin.json").exists());
+        assert!(!private_dir.join("session.json").exists());
+        assert!(!private_dir.join("session.json.tmp1").exists());
+        assert!(!current_profile().unwrap().spaces[1].locked);
+    }
+
+    #[test]
+    fn import_json_keeping_locked_space_preserves_pin() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "guoplay-profile-keep-lock-{}-{unique}",
+            std::process::id()
+        ));
+        let _guard = crate::space::test_runtime_guard(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let locked_json = include_str!("../../source-profile.example.json");
+        import_json(&dir, locked_json).unwrap();
+        crate::space::bind(&dir);
+        crate::space::set_pin("private", "1234", None).unwrap();
+
+        import_json(&dir, locked_json).unwrap();
+        assert!(dir.join("spaces").join("private").join("pin.json").exists());
+        assert!(crate::space::validate_switch("private", Some("1234")).is_ok());
+    }
+
+    #[test]
+    fn export_json_redacts_inactive_locked_space_secrets_only() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "guoplay-profile-export-redact-{}-{unique}",
+            std::process::id()
+        ));
+        let _guard = crate::space::test_runtime_guard(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let raw = r#"{
+            "schemaVersion": 1,
+            "spaces": [
+                {
+                    "id": "default",
+                    "name": "公开",
+                    "uiMode": "hall",
+                    "theme": "dark",
+                    "locked": false,
+                    "provider": {
+                        "type": "standard-content",
+                        "baseUrl": "http://127.0.0.1:8787",
+                        "authHeader": "Bearer public-token",
+                        "endpoints": {
+                            "home": "/api/home",
+                            "search": "/api/search",
+                            "series": "/api/series/{id}",
+                            "play": "/api/episodes/{id}/play"
+                        }
+                    }
+                },
+                {
+                    "id": "private-rest",
+                    "name": "隐私线路",
+                    "uiMode": "feed",
+                    "theme": "amoled",
+                    "locked": true,
+                    "provider": {
+                        "type": "rest-pool",
+                        "fixedBases": ["https://line-a.invalid"],
+                        "mediaDecrypt": {
+                            "enabled": true,
+                            "mode": "aes-cbc",
+                            "key": "0123456789abcdef",
+                            "iv": "fedcba9876543210"
+                        }
+                    }
+                },
+                {
+                    "id": "private-std",
+                    "name": "隐私标准",
+                    "uiMode": "hall",
+                    "theme": "dark",
+                    "locked": true,
+                    "provider": {
+                        "type": "standard-content",
+                        "baseUrl": "https://std.invalid",
+                        "authHeader": "Bearer private-secret",
+                        "endpoints": {
+                            "home": "/api/home",
+                            "search": "/api/search",
+                            "series": "/api/series/{id}",
+                            "play": "/api/episodes/{id}/play"
+                        }
+                    }
+                }
+            ]
+        }"#;
+        import_json(&dir, raw).unwrap();
+        crate::space::bind(&dir);
+
+        // 默认空间激活时，两个未解锁的加密空间密钥均应脱敏，公开空间保留。
+        let exported: SourceProfile = serde_json::from_str(&export_json().unwrap()).unwrap();
+        match &exported.spaces[0].provider {
+            ProviderConfig::StandardContent { auth_header, .. } => {
+                assert_eq!(auth_header.as_deref(), Some("Bearer public-token"));
+            }
+            _ => panic!("expected standard-content"),
+        }
+        match &exported.spaces[1].provider {
+            ProviderConfig::RestPool { media_decrypt, .. } => {
+                assert!(media_decrypt.enabled);
+                assert_eq!(media_decrypt.mode, "aes-cbc");
+                assert_eq!(media_decrypt.key, None);
+                assert_eq!(media_decrypt.iv, None);
+            }
+            _ => panic!("expected rest-pool"),
+        }
+        match &exported.spaces[2].provider {
+            ProviderConfig::StandardContent { auth_header, .. } => {
+                assert_eq!(*auth_header, None);
+            }
+            _ => panic!("expected standard-content"),
+        }
+
+        // 切换到 private-rest 后，当前已解锁空间保留密钥，另一个未解锁空间仍脱敏。
+        crate::space::activate("private-rest").unwrap();
+        let exported_unlocked: SourceProfile =
+            serde_json::from_str(&export_json().unwrap()).unwrap();
+        match &exported_unlocked.spaces[1].provider {
+            ProviderConfig::RestPool { media_decrypt, .. } => {
+                assert_eq!(media_decrypt.key.as_deref(), Some("0123456789abcdef"));
+                assert_eq!(media_decrypt.iv.as_deref(), Some("fedcba9876543210"));
+            }
+            _ => panic!("expected rest-pool"),
+        }
+        match &exported_unlocked.spaces[2].provider {
+            ProviderConfig::StandardContent { auth_header, .. } => {
+                assert_eq!(*auth_header, None);
+            }
+            _ => panic!("expected standard-content"),
+        }
     }
 }

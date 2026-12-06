@@ -115,6 +115,7 @@ pub async fn source_profile_import(
     let had_session = state.session.token(&previous_base).is_some();
     crate::source_profile::import_json(&dir, &text)?;
     state.session.clear();
+    crate::session::reset_spaces_for_profile_import(&dir);
     crate::space::reset_to_default();
     crate::line_health::reset_spaces_for_profile_import(&dir);
     crate::net::reset_space_bases_for_profile_import(&dir);

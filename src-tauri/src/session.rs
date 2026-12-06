@@ -1,7 +1,7 @@
 //! 会话持久化：token + 用户资料存到应用数据目录。
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -104,6 +104,35 @@ impl SessionStore {
     }
 }
 
+fn remove_session_files(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join("session.json"));
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("session.json.tmp"))
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// 导入新数据源配置时清理根级与各空间目录下残留的 `session.json`（及临时文件），防止旧会话跨配置复用。
+pub fn reset_spaces_for_profile_import(app_data_dir: &Path) {
+    remove_session_files(app_data_dir);
+    let spaces_root = app_data_dir.join("spaces");
+    if let Ok(entries) = std::fs::read_dir(&spaces_root) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.is_dir() {
+                remove_session_files(&dir);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +190,38 @@ mod tests {
             serde_json::from_str(r#"{"token":"legacy","user":{"id":1}}"#).unwrap();
         assert_eq!(store.token("https://line-a.example"), None);
         assert!(store.user("https://line-a.example").is_null());
+    }
+
+    #[test]
+    fn reset_spaces_for_profile_import_clears_root_and_space_sessions() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("guoplay-session-reset-{}-{unique}", std::process::id()));
+        let default_dir = dir.join("spaces").join("default");
+        let private_dir = dir.join("spaces").join("private");
+        std::fs::create_dir_all(&default_dir).unwrap();
+        std::fs::create_dir_all(&private_dir).unwrap();
+
+        std::fs::write(dir.join("session.json"), "{}").unwrap();
+        std::fs::write(dir.join("session.json.tmp"), "{}").unwrap();
+        std::fs::write(default_dir.join("session.json"), "{}").unwrap();
+        std::fs::write(private_dir.join("session.json"), "{}").unwrap();
+        std::fs::write(private_dir.join("session.json.tmp1"), "{}").unwrap();
+        std::fs::write(private_dir.join("pin.json"), "{}").unwrap();
+
+        reset_spaces_for_profile_import(&dir);
+        reset_spaces_for_profile_import(&dir.join("missing"));
+
+        assert!(!dir.join("session.json").exists());
+        assert!(!dir.join("session.json.tmp").exists());
+        assert!(!default_dir.join("session.json").exists());
+        assert!(!private_dir.join("session.json").exists());
+        assert!(!private_dir.join("session.json.tmp1").exists());
+        assert!(private_dir.join("pin.json").exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
