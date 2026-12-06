@@ -173,7 +173,9 @@ async fn probe_one(url: String) -> Value {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_string();
-            let body = r.text().await.unwrap_or_default();
+            let body = crate::net::read_bounded_text(r, 512 * 1024)
+                .await
+                .unwrap_or_default();
             let challenge = cf_mitigated
                 || ((status == 403 || status == 503 || status < 400)
                     && crate::net::is_challenge_html(&body));
@@ -239,21 +241,11 @@ async fn probe_one(url: String) -> Value {
 }
 
 async fn get_text(url: &str) -> Result<String, String> {
-    let mut resp = crate::net::get(url, Duration::from_secs(12), None, None).await?;
+    let resp = crate::net::get(url, Duration::from_secs(12), None, None).await?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
-    if resp.content_length().is_some_and(|n| n > MAX_PUBLISH_TEXT_BYTES as u64) {
-        return Err("发布页响应体积超出上限".to_string());
-    }
-    let mut buf = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| crate::net::err_text(&e))? {
-        if buf.len() + chunk.len() > MAX_PUBLISH_TEXT_BYTES {
-            return Err("发布页响应体积超出上限".to_string());
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buf).map_err(|_| "发布页内容不是有效的 UTF-8 文本".to_string())
+    crate::net::read_bounded_text(resp, MAX_PUBLISH_TEXT_BYTES).await
 }
 
 /// 从 HTML 里挑出脚本地址（发布页只有一个 `publish.js?<版本>`）。

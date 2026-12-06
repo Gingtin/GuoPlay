@@ -666,6 +666,32 @@ fn heal_media_client(reason: &str) {
 /// reqwest 的 `Display` 只有「error sending request for url (...)」，
 /// 真正的原因（dns error / connection refused / invalid peer certificate）
 /// 藏在 `source()` 链里。展开成一行，界面和 debug.log 才有排查价值。
+/// 有界读取 HTTP 响应文本，防止超大响应导致内存溢出。
+pub async fn read_bounded_text(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    if resp
+        .content_length()
+        .is_some_and(|n| n > max_bytes as u64)
+    {
+        return Err("响应体积超出上限".to_string());
+    }
+    let cap = resp
+        .content_length()
+        .and_then(|n| usize::try_from(n).ok())
+        .map_or(0, |n| n.min(max_bytes).min(64 * 1024));
+    let mut buf = Vec::with_capacity(cap);
+    while let Some(chunk) = resp.chunk().await.map_err(|e| err_text(&e))? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err("响应体积超出上限".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(buf)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
 pub fn err_text(e: &reqwest::Error) -> String {
     let mut out = e.to_string();
     let mut src = std::error::Error::source(e);
@@ -1076,15 +1102,12 @@ async fn send_edge_attempt(
                     .map_err(|e| EdgeAttemptError::new(e.clone(), classify_error_message(&e)))?;
                 continue;
             }
-            let text = resp.text().await.map_err(|e| {
-                let msg = err_text(&e);
-                let cat = if e.is_timeout() {
-                    FailureCategory::Timeout
-                } else {
-                    classify_error_message(&msg)
-                };
-                EdgeAttemptError::new(msg, cat)
-            })?;
+            let text = read_bounded_text(resp, 8 * 1024 * 1024)
+                .await
+                .map_err(|msg| {
+                    let cat = classify_error_message(&msg);
+                    EdgeAttemptError::new(msg, cat)
+                })?;
             if let Some((err_msg, category)) =
                 classify_http_status(status.as_u16(), &ctype, cf_mitigated, &text)
             {
@@ -2068,6 +2091,63 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.contains("禁止访问"));
+    }
+
+    #[tokio::test]
+    async fn read_bounded_text_rejects_oversized_responses() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let _port_guard = crate::network_policy::guard_test_upstream_port(port);
+
+        let server = tokio::spawn(async move {
+            for i in 0..3 {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let mut buf = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+                let resp = match i {
+                    0 => b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n"
+                        .to_vec(),
+                    1 => {
+                        let body = "a".repeat(40);
+                        format!(
+                            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+                            body.len(),
+                            body
+                        )
+                        .into_bytes()
+                    }
+                    _ => b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+                        .to_vec(),
+                };
+                let _ = stream.write_all(&resp).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{port}/test");
+        let resp0 = get(&url, Duration::from_secs(2), None, None)
+            .await
+            .expect("get0");
+        let err0 = read_bounded_text(resp0, 16).await.unwrap_err();
+        assert_eq!(err0, "响应体积超出上限");
+
+        let resp1 = get(&url, Duration::from_secs(2), None, None)
+            .await
+            .expect("get1");
+        let err1 = read_bounded_text(resp1, 16).await.unwrap_err();
+        assert_eq!(err1, "响应体积超出上限");
+
+        let resp2 = get(&url, Duration::from_secs(2), None, None)
+            .await
+            .expect("get2");
+        let ok2 = read_bounded_text(resp2, 16).await.expect("ok2");
+        assert_eq!(ok2, "hello");
+
+        let _ = server.await;
     }
 
     /// 手动跑：`cargo test --lib -- --ignored net::tests::diag -- --nocapture`
