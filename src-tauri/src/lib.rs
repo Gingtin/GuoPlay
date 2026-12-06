@@ -79,6 +79,13 @@ pub(crate) fn allowed_frontend_origin(origin: &str) -> bool {
         })
 }
 
+fn should_allow_navigation(url: &url::Url, strict: bool) -> bool {
+    (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (matches!(url.scheme(), "http" | "https")
+            && allowed_frontend_origin(&url.origin().ascii_serialization()))
+        || (!strict && matches!(url.scheme(), "http" | "https"))
+}
+
 fn rewrite_csp_token(text: &str, port: Option<u16>) -> String {
     match port {
         Some(p) => text.replace("http://127.0.0.1:*", &format!("http://127.0.0.1:{p}")),
@@ -189,11 +196,7 @@ pub fn run() {
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("navigation-guard")
                 .on_navigation(|_webview, url| {
-                    (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                        || (matches!(url.scheme(), "http" | "https")
-                            && allowed_frontend_origin(&url.origin().ascii_serialization()))
-                        || (!network_policy::strict_security()
-                            && matches!(url.scheme(), "http" | "https"))
+                    should_allow_navigation(url, network_policy::strict_security())
                 })
                 .build(),
         )
@@ -337,5 +340,55 @@ mod tests {
             },
             "img-src 'self' guoplay:"
         );
+    }
+
+    #[test]
+    fn allowed_frontend_origin_rejects_null_and_external_origins() {
+        assert!(!allowed_frontend_origin("null"));
+        assert!(!allowed_frontend_origin(""));
+        assert!(!allowed_frontend_origin("https://evil.example"));
+        assert!(!allowed_frontend_origin("http://localhost:8080"));
+        assert!(!allowed_frontend_origin("file://"));
+        assert!(!allowed_frontend_origin("guoplay://localhost"));
+
+        assert!(allowed_frontend_origin("tauri://localhost"));
+        assert!(allowed_frontend_origin("http://tauri.localhost"));
+        assert!(allowed_frontend_origin("https://tauri.localhost"));
+        if cfg!(debug_assertions) {
+            assert!(allowed_frontend_origin("http://127.0.0.1:1420"));
+            assert!(allowed_frontend_origin("http://localhost:1420"));
+        }
+    }
+
+    #[test]
+    fn navigation_guard_enforces_strict_origin_and_blocks_dangerous_schemes() {
+        for allowed in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/settings",
+        ] {
+            let parsed = url::Url::parse(allowed).expect("valid url");
+            assert!(should_allow_navigation(&parsed, true), "must allow {allowed}");
+        }
+
+        for denied in [
+            "https://evil.example/login",
+            "http://127.0.0.1:8787/api",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "guoplay://localhost/hls?u=foo",
+        ] {
+            let parsed = url::Url::parse(denied).expect("valid url");
+            assert!(!should_allow_navigation(&parsed, true), "must block {denied}");
+        }
+
+        // 宽松模式下仅允许 http/https，绝不放行 file/javascript/data
+        let external_https = url::Url::parse("https://example.org/").expect("url");
+        assert!(should_allow_navigation(&external_https, false));
+        let file_url = url::Url::parse("file:///C:/Windows/win.ini").expect("url");
+        assert!(!should_allow_navigation(&file_url, false));
+        let js_url = url::Url::parse("javascript:void(0)").expect("url");
+        assert!(!should_allow_navigation(&js_url, false));
     }
 }

@@ -1,0 +1,94 @@
+name: Quality & Regression Gates
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+
+jobs:
+  frontend-and-e2e:
+    name: Frontend Build & Playwright Regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: TypeScript & Vite Build
+        run: pnpm build
+
+      - name: Install Playwright Chromium & FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pnpm exec playwright-core install --with-deps chromium
+
+      - name: Run Playback Regressions
+        run: pnpm test:playback --output test-results/playback-ci
+
+      - name: Run Space UI & API Loading Regressions
+        run: |
+          pnpm test:space-ui
+          pnpm test:api-loading
+
+      - name: Upload Regression Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-quality-artifacts
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn
+
+  rust-locked:
+    name: Rust Locked Clippy & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev \
+            build-essential pkg-config libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Prepare Dist Stub for Tauri Context
+        run: |
+          mkdir -p dist
+          printf '<!doctype html><title>ci</title>\n' > dist/index.html
+
+      - name: Enforce Clippy Zero Warnings (--locked)
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust Unit Tests (--locked)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
