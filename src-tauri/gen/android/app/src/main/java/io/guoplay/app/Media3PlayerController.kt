@@ -26,7 +26,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -272,9 +275,24 @@ class Media3PlayerController(
       .setUsage(C.USAGE_MEDIA)
       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
       .build()
+    val loadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(
+        8_000,
+        20_000,
+        800,
+        1_500,
+      )
+      .build()
+    val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+      .setConnectTimeoutMs(10_000)
+      .setReadTimeoutMs(15_000)
+      .setAllowCrossProtocolRedirects(false)
+    val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
     val created = ExoPlayer.Builder(activity)
       .setAudioAttributes(audioAttrs, true)
       .setHandleAudioBecomingNoisy(true)
+      .setLoadControl(loadControl)
+      .setMediaSourceFactory(mediaSourceFactory)
       .build()
     created.addListener(playerListener)
     created.setVideoTextureView(textureView)
