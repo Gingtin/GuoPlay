@@ -222,7 +222,7 @@ export function MobileFullscreenControls({
           className="absolute left-4 z-40 flex items-center gap-2 pointer-events-auto"
           style={{
             top: rotated || vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)",
-            right: 112,
+            right: 148,
           }}
           onPointerDown={(e) => { e.stopPropagation(); onInteract?.(); }}
         >
@@ -237,7 +237,7 @@ export function MobileFullscreenControls({
             </button>
           )}
           {(title || episodeLabel) && (
-            <div className="min-w-0 flex items-center gap-1.5 px-3 h-9 rounded-full hg-chip backdrop-blur-md">
+            <div className="min-w-0 overflow-hidden flex items-center gap-1.5 px-3 h-9 rounded-full hg-chip backdrop-blur-md">
               {title && <span className="text-[12.5px] font-semibold hg-ink truncate">{title}</span>}
               {episodeLabel && <span className="shrink-0 text-[11px] hg-ink-3 tabular-nums whitespace-nowrap">· {episodeLabel}</span>}
             </div>

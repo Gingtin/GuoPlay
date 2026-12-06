@@ -179,6 +179,7 @@ try {
   });
   await page.screenshot({ path: join(output, "private-space.png"), fullPage: true });
 
+  await page.getByRole("button", { name: "我的", exact: true }).click();
   await page.getByRole("button", { name: "空间", exact: true }).click();
   await page.getByRole("button", { name: /默认片库/ }).click();
   await page.waitForFunction(() => window.__store.getState().activeSpaceId === "default");
@@ -229,6 +230,7 @@ try {
   assert.match(guest.htmlClass, /theme-light/);
   checks.push("initial PIN setup and light theme");
 
+  await page.getByRole("button", { name: "我的", exact: true }).click();
   await page.getByRole("button", { name: "空间", exact: true }).click();
   await page.getByRole("button", { name: /默认片库/ }).click();
   await page.waitForFunction(() => window.__store.getState().activeSpaceId === "default");

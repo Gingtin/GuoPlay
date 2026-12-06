@@ -8,10 +8,9 @@ import Feed from "./components/Feed";
 import LoginModal from "./components/LoginModal";
 import { ToastHost } from "./components/ui";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
-import SpaceSwitchModal from "./components/SpaceSwitchModal";
 import ResizeHandles from "./components/ResizeHandles";
 import { tracePlayback } from "./playbackDiagnostics";
-import { IGrid, IGridF, IHome, IHomeF, ILockF, ISearch, IUser, IUserF, Logo } from "./icons";
+import { IGrid, IGridF, IHome, IHomeF, IUser, IUserF } from "./icons";
 
 /* 路由级 React.lazy 动态拆包，减小初始包体积与解析执行耗时 */
 const Search = lazy(() => import("./pages/Search"));
@@ -29,33 +28,25 @@ const PageFallback = () => (
   </div>
 );
 
-/* ============ 底部标签栏（Android / Mobile）—— 贴合底边安全区的精致毛玻璃一体化导航栏 ============ */
+/* ============ 底部标签栏（Android / Mobile）—— 简洁影院三栏导航 ============ */
 function TabBar() {
-  const { tab, setTab, theme, homeMode } = useStoreFields("tab", "setTab", "theme", "homeMode");
-  const [spaceOpen, setSpaceOpen] = useState(false);
-  const items: { k: Tab | "space"; label: string; icon: (on: boolean) => React.ReactNode }[] = [
+  const { tab, setTab, theme } = useStoreFields("tab", "setTab", "theme");
+  const items: { k: Tab; label: string; icon: (on: boolean) => React.ReactNode }[] = [
     { k: "home", label: "首页", icon: (on) => on ? <IHomeF size={21} /> : <IHome size={21} strokeWidth={1.9} /> },
-    { k: "search", label: "搜索", icon: (on) => <ISearch size={20} strokeWidth={on ? 2.4 : 1.9} /> },
     { k: "category", label: "分类", icon: (on) => on ? <IGridF size={20} /> : <IGrid size={20} strokeWidth={1.9} /> },
     { k: "profile", label: "我的", icon: (on) => on ? <IUserF size={21} /> : <IUser size={21} strokeWidth={1.9} /> },
-    { k: "space", label: "空间", icon: () => <ILockF size={19} strokeWidth={1.9} /> },
   ];
 
-  const overVideo = tab === "home" && homeMode === "feed";
-  const barBackground = overVideo
-    ? "rgba(0, 0, 0, 0.72)"
-    : theme === "light"
+  const barBackground =
+    theme === "light"
       ? "rgba(255, 255, 255, 0.92)"
       : theme === "amoled"
         ? "rgba(0, 0, 0, 0.92)"
         : "rgba(24, 24, 31, 0.88)";
 
   return (
-    <>
     <nav
-      className={`hg-tabbar absolute bottom-0 inset-x-0 z-30 select-none backdrop-blur-2xl border-t transition-colors duration-300 ${
-        overVideo ? "border-white/10" : "border-line"
-      }`}
+      className="hg-tabbar absolute bottom-0 inset-x-0 z-30 select-none backdrop-blur-2xl border-t border-line transition-colors duration-300"
       style={{
         background: barBackground,
         paddingBottom: "var(--sab, 0px)",
@@ -63,18 +54,14 @@ function TabBar() {
       <div className="w-full max-w-[560px] mx-auto h-[54px] flex items-center px-2">
         {items.map(({ k, label, icon }) => {
           const on = tab === k;
-          const color = on
-            ? "var(--p-primary)"
-            : overVideo
-              ? "rgba(255,255,255,.62)"
-              : "var(--p-mut)";
+          const color = on ? "var(--p-primary)" : "var(--p-mut)";
           return (
             <button
               key={k}
-              onClick={() => { if (k === "space") setSpaceOpen(true); else setTab(k); }}
+              onClick={() => setTab(k)}
               className="flex-1 h-full flex flex-col items-center justify-center gap-0.5 pressable relative">
               <span
-                className="px-3.5 py-1 rounded-full transition-all duration-200 flex items-center justify-center"
+                className="px-4 py-1 rounded-full transition-all duration-200 flex items-center justify-center"
                 style={{
                   color,
                   background: on ? "var(--p-tint)" : "transparent",
@@ -86,7 +73,7 @@ function TabBar() {
                 className="text-[10.5px] leading-tight transition-colors duration-200"
                 style={{
                   fontWeight: on ? 700 : 500,
-                  color: on ? "var(--p-primary)" : overVideo ? "rgba(255,255,255,.68)" : "var(--p-mut)",
+                  color: on ? "var(--p-primary)" : "var(--p-mut)",
                 }}>
                 {label}
               </span>
@@ -95,8 +82,6 @@ function TabBar() {
         })}
       </div>
     </nav>
-    <SpaceSwitchModal open={spaceOpen} onClose={() => setSpaceOpen(false)} />
-    </>
   );
 }
 
@@ -209,8 +194,8 @@ function AppBody() {
       if (loginOpen) { if (e.key === "Escape") setLoginOpen(false); return; }
       if (e.key === "Escape") { if (stack.length) pop(); return; }
       if (e.key === "/") { e.preventDefault(); setTab("search"); return; }
-      if (["1", "2", "3", "4"].includes(e.key) && !e.repeat) {
-        setTab((["home", "search", "category", "profile"] as Tab[])[Number(e.key) - 1]);
+      if (["1", "2", "3"].includes(e.key) && !e.repeat) {
+        setTab((["home", "category", "profile"] as Tab[])[Number(e.key) - 1]);
       }
     };
     window.addEventListener("keydown", fn);
@@ -286,8 +271,8 @@ function ShellInner({ collapsed, theater }: { collapsed: boolean; theater: boole
       if (loginOpen) { if (e.key === "Escape") setLoginOpen(false); return; }
       if (e.key === "Escape") { if (stack.length) pop(); return; }
       if (e.key === "/") { e.preventDefault(); setTab("search"); return; }
-      if (["1", "2", "3", "4"].includes(e.key) && !e.repeat) {
-        setTab((["home", "search", "category", "profile"] as Tab[])[Number(e.key) - 1]);
+      if (["1", "2", "3"].includes(e.key) && !e.repeat) {
+        setTab((["home", "category", "profile"] as Tab[])[Number(e.key) - 1]);
       }
     };
     window.addEventListener("keydown", fn);
@@ -328,7 +313,7 @@ function MobileShell() {
 
 /* ============ 入口 ============ */
 export default function App() {
-  const { platform, loginOpen, setLoginOpen, tab, setTab, stack, pop, fs, setFs, clean, setClean, toast, homeMode, setHomeMode } = useStoreFields("platform", "loginOpen", "setLoginOpen", "tab", "setTab", "stack", "pop", "fs", "setFs", "clean", "setClean", "toast", "homeMode", "setHomeMode");
+  const { platform, loginOpen, setLoginOpen, tab, setTab, stack, pop, fs, setFs, clean, setClean, toast } = useStoreFields("platform", "loginOpen", "setLoginOpen", "tab", "setTab", "stack", "pop", "fs", "setFs", "clean", "setClean", "toast");
   const lastBackRef = useRef(0);
 
   useEffect(() => {
@@ -336,17 +321,16 @@ export default function App() {
   }, [tab, stack, loginOpen]);
 
   /* —— 安卓硬件返回键 ——
-     层级：临时面板/全屏/清屏拦截 → 全屏 → 清屏 → 登录框 → 页面栈 → 回首页 → 退出刷剧回大厅 → 双击确认退出应用。 */
+     层级：临时面板/全屏/清屏拦截 → 全屏 → 清屏 → 登录框 → 页面栈 → 回首页 → 双击确认退出应用。 */
   const backRef = useRef<() => void>(() => {});
   backRef.current = () => {
-    if (runBack()) return;                                   // 播放器选集/浮层/描述/全屏优先消费
-    if (fs) { setFs(false); return; }                        // 兜底沉浸全屏
-    if (clean) { setClean(false); return; }                  // 兜底清屏模式
+    if (runBack()) return;
+    if (fs) { setFs(false); return; }
+    if (clean) { setClean(false); return; }
     if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
     if (loginOpen) { setLoginOpen(false); return; }
     if (stack.length) { pop(); return; }
     if (tab !== "home") { setTab("home"); return; }
-    if (homeMode === "feed") { setHomeMode("hall"); return; }
 
     // 在首页且无其他弹窗时：双击返回键退出应用，防止边缘防误触直接闪退到桌面
     const now = Date.now();

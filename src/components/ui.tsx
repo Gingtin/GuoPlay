@@ -44,7 +44,7 @@ export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }
       <div className={`absolute inset-0 bg-black/55 ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
       <div className={`absolute bottom-0 inset-x-0 bg-s1 border-t border-line elev-3 overflow-hidden ${open ? "a-sheet" : "a-sheet-out"}`}
         style={{ paddingBottom: rotated ? 0 : "var(--sab, 0px)", maxHeight: rotated ? "86dvw" : "88dvh", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
-        <div className="pt-3 pb-1 flex justify-center"><div className="w-8 h-1 rounded-full" style={{ background: "var(--p-dim-70)" }} /></div>
+        <div className="pt-3 pb-1.5 flex justify-center"><div className="w-9 h-1 rounded-full" style={{ background: "var(--p-dim-70)" }} /></div>
         {children}
       </div>
     </div>
@@ -72,7 +72,7 @@ export function Modal({ open, onClose, children, width = 340 }: { open: boolean;
   return (
     <div className="absolute inset-0 z-[55] flex items-center justify-center p-6">
       <div className={`absolute inset-0 bg-black/65 backdrop-blur-sm ${open ? "a-fade" : "opacity-0 transition-opacity"}`} onClick={onClose} />
-      <div className={`relative bg-s2 border border-line rounded-(--r-lg) elev-3 ${open ? "a-scale-in" : "opacity-0 scale-90 transition-all"}`} style={{ width, maxWidth: "100%" }}>
+      <div className={`relative bg-s1 border border-line rounded-(--r-lg) elev-3 overflow-hidden ${open ? "a-scale-in" : "opacity-0 scale-90 transition-all"}`} style={{ width, maxWidth: "100%" }}>
         {children}
       </div>
     </div>
@@ -95,11 +95,11 @@ export function Empty({ icon, title, sub, action, onAction }: {
 }) {
   return (
     <div className="flex flex-col items-center justify-center py-16 px-8 text-center a-rise">
-      <div className="w-16 h-16 rounded-(--r-md) tonal flex items-center justify-center mb-4">{icon}</div>
-      <div className="text-[15px] font-semibold text-on-90">{title}</div>
-      {sub && <div className="text-xs text-mut mt-1.5 leading-relaxed">{sub}</div>}
+      <div className="w-14 h-14 rounded-2xl bg-s2 border border-line text-primary flex items-center justify-center mb-4">{icon}</div>
+      <div className="text-[15px] font-bold text-on">{title}</div>
+      {sub && <div className="text-[12px] text-mut mt-1.5 leading-relaxed max-w-xs">{sub}</div>}
       {action && (
-        <button onClick={onAction} className="mt-5 px-6 h-10 rounded-(--r-ctl) bg-primary text-on-primary text-[13px] font-bold pressable">{action}</button>
+        <button onClick={onAction} className="mt-5 px-6 h-10 rounded-full bg-primary text-on-primary text-[13px] font-bold pressable">{action}</button>
       )}
     </div>
   );

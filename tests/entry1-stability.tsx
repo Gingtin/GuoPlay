@@ -127,7 +127,7 @@ try {
     video_url: `http://127.0.0.1:18080/entry1-test/seg?u=${encodeURIComponent(`https://${currentLineTag}.example.com/v${id}_e${ep}.mp4`)}`,
   });
 
-  useStore.getState().setHomeMode("feed");
+  useStore.getState().setHomeMode("hall");
 
   await act(async () => {
     root.render(
@@ -137,21 +137,21 @@ try {
     );
     await flushMicrotasks(6);
   });
-  assert((document.body.textContent || "").includes("选剧") && (document.body.textContent || "").includes("刷剧"), "Home renders HomeFeedView when homeMode=feed");
+  assert((document.body.textContent || "").includes("今日热播") && (document.body.textContent || "").includes("搜索剧名"), "Home renders Cinema Hall view");
 
-  // 连续来回切换 3 轮（feed -> hall -> feed -> hall -> feed -> hall）
+  // 连续切换 homeMode 兼容状态 3 轮，确认标准影院大厅始终稳定渲染且零 Hook 异常
   for (let round = 1; round <= 3; round++) {
-    await act(async () => {
-      useStore.getState().setHomeMode("hall");
-      await flushMicrotasks(6);
-    });
-    assert((document.body.textContent || "").includes("今日热播"), `round ${round}: switched feed -> hall without hook error`);
-
     await act(async () => {
       useStore.getState().setHomeMode("feed");
       await flushMicrotasks(6);
     });
-    assert((document.body.textContent || "").includes("换一批"), `round ${round}: switched hall -> feed without hook error`);
+    assert((document.body.textContent || "").includes("今日热播"), `round ${round}: Cinema Hall stays stable when uiMode=feed`);
+
+    await act(async () => {
+      useStore.getState().setHomeMode("hall");
+      await flushMicrotasks(6);
+    });
+    assert((document.body.textContent || "").includes("今日热播"), `round ${round}: Cinema Hall renders cleanly on hall`);
   }
   assert(feedCalls >= 1 && rankCalls >= 1, "Home loads data via unified queries helpers");
 

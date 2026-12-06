@@ -6,17 +6,19 @@ import { Avatar } from "./ui";
 import SpaceSwitchModal from "./SpaceSwitchModal";
 import {
   IClose, IGrid, IGridF, IHome, IHomeF, IMinus, ILockF, IMoon, IRestore, ISearch, ISettings, ISidebar,
-  ISquare, ISun, ITrophy, IUser, IUserF, Logo,
+  ISquare, ISun, IUser, IUserF, Logo,
 } from "../icons";
 
 const appWindow = () => getCurrentWindow();
 
 export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
-  const { theme, setTheme, setTab, platform } = useStoreFields("theme", "setTheme", "setTab", "platform");
+  const { theme, setTheme, platform, sourceProfile, activeSpaceId } = useStoreFields(
+    "theme", "setTheme", "platform", "sourceProfile", "activeSpaceId",
+  );
   const [spaceOpen, setSpaceOpen] = useState(false);
   const [maxed, setMaxed] = useState(false);
-  /* macOS 原生全屏：红绿灯被系统隐藏，标题栏左侧 84px 让位要收回（见 index.css） */
   const [nativeFs, setNativeFs] = useState(false);
+  const activeSpace = sourceProfile?.spaces.find((s) => s.id === activeSpaceId);
 
   useEffect(() => {
     let un: (() => void) | undefined;
@@ -32,52 +34,56 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
 
   return (
     <>
-    <header className={`win-titlebar ${nativeFs ? "is-native-fs" : ""}`} data-tauri-drag-region
-      onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) appWindow().toggleMaximize().catch(() => {}); }}>
-      <div className="win-wordmark" data-tauri-drag-region>
-        <Logo size={24} />
-        <span>Guo<span className="win-wordmark-light">Play</span></span>
-      </div>
-      <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
-        <ISidebar size={17} strokeWidth={1.7} />
-      </button>
-      <div className="win-drag-region" data-tauri-drag-region />
-      <button
-        className="win-caption-tool"
-        aria-label={theme === "dark" ? "切换外观（当前深色）" : theme === "light" ? "切换外观（当前浅色）" : "切换外观（当前纯黑）"}
-        title={theme === "dark" ? "外观：深色（点击切至浅色）" : theme === "light" ? "外观：浅色（点击切至纯黑）" : "外观：纯黑（点击切至深色）"}
-        onClick={() => setTheme(theme === "dark" ? "light" : theme === "light" ? "amoled" : "dark")}>
-        {theme === "light" ? <ISun size={17} strokeWidth={1.7} /> : <IMoon size={17} strokeWidth={1.7} className={theme === "amoled" ? "text-primary" : ""} />}
-      </button>
-      <button className="win-caption-tool" aria-label="切换空间" onClick={() => setSpaceOpen(true)}>
-        <ILockF size={16} strokeWidth={1.7} />
-      </button>
-      <button className="win-caption-tool" aria-label="搜索" onClick={() => setTab("search")}>
-        <ISearch size={17} strokeWidth={1.7} />
-      </button>
-      {/* macOS 用系统自带的红绿灯（titleBarStyle: Overlay），不画自绘按钮 */}
-      {platform !== "macos" && (
-        <div className="win-caption-buttons">
-          <button aria-label="最小化" onClick={() => appWindow().minimize().catch(() => {})}><IMinus size={15} strokeWidth={1.5} /></button>
-          <button aria-label={maxed ? "还原" : "最大化"} onClick={() => appWindow().toggleMaximize().catch(() => {})}>
-            {maxed ? <IRestore size={14} strokeWidth={1.5} /> : <ISquare size={14} strokeWidth={1.5} />}
-          </button>
-          <button className="win-close" aria-label="关闭" onClick={() => appWindow().close().catch(() => {})}><IClose size={16} strokeWidth={1.5} /></button>
+      <header className={`win-titlebar ${nativeFs ? "is-native-fs" : ""}`} data-tauri-drag-region
+        onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) appWindow().toggleMaximize().catch(() => {}); }}>
+        <div className="win-wordmark" data-tauri-drag-region>
+          <Logo size={24} />
+          <span>Guo<span className="win-wordmark-light">Play</span></span>
         </div>
-      )}
-    </header>
-    <SpaceSwitchModal open={spaceOpen} onClose={() => setSpaceOpen(false)} />
+        <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
+          <ISidebar size={17} strokeWidth={1.7} />
+        </button>
+        <div className="win-drag-region" data-tauri-drag-region />
+        {sourceProfile?.configured && (
+          <button
+            className="h-7 px-2.5 mr-1 rounded-full bg-s2 border border-line text-[11px] font-medium text-on hover:border-primary flex items-center gap-1.5 pressable"
+            aria-label="切换空间"
+            onClick={() => setSpaceOpen(true)}
+            title="切换空间"
+          >
+            {activeSpace?.locked && <ILockF size={11} className="text-primary" />}
+            <span>{activeSpace?.name || "默认片库"}</span>
+          </button>
+        )}
+        <button
+          className="win-caption-tool"
+          aria-label={theme === "dark" ? "切换外观（当前深色）" : theme === "light" ? "切换外观（当前浅色）" : "切换外观（当前纯黑）"}
+          title={theme === "dark" ? "外观：深色（点击切至浅色）" : theme === "light" ? "外观：浅色（点击切至纯黑）" : "外观：纯黑（点击切至深色）"}
+          onClick={() => setTheme(theme === "dark" ? "light" : theme === "light" ? "amoled" : "dark")}>
+          {theme === "light" ? <ISun size={17} strokeWidth={1.7} /> : <IMoon size={17} strokeWidth={1.7} className={theme === "amoled" ? "text-primary" : ""} />}
+        </button>
+        {platform !== "macos" && (
+          <div className="win-caption-buttons">
+            <button aria-label="最小化" onClick={() => appWindow().minimize().catch(() => {})}><IMinus size={15} strokeWidth={1.5} /></button>
+            <button aria-label={maxed ? "还原" : "最大化"} onClick={() => appWindow().toggleMaximize().catch(() => {})}>
+              {maxed ? <IRestore size={14} strokeWidth={1.5} /> : <ISquare size={14} strokeWidth={1.5} />}
+            </button>
+            <button className="win-close" aria-label="关闭" onClick={() => appWindow().close().catch(() => {})}><IClose size={16} strokeWidth={1.5} /></button>
+          </div>
+        )}
+      </header>
+      <SpaceSwitchModal open={spaceOpen} onClose={() => setSpaceOpen(false)} />
     </>
   );
 }
 
 export function DesktopRail({ collapsed }: { collapsed: boolean }) {
-  const { tab, setTab, user, setLoginOpen, push, platform, stack, restPoolAvailable } = useStoreFields("tab", "setTab", "user", "setLoginOpen", "push", "platform", "stack", "restPoolAvailable");
-  /* 从侧栏进入的栈页（排行榜 / 设置）接管高亮，否则「我的」会一直亮着，看起来不像独立页面 */
+  const { tab, setTab, user, setLoginOpen, push, platform, stack, restPoolAvailable } = useStoreFields(
+    "tab", "setTab", "user", "setLoginOpen", "push", "platform", "stack", "restPoolAvailable",
+  );
   const top = stack[stack.length - 1];
-  const railPage: "ranks" | "settings" | null =
-    top?.kind === "settings" ? "settings" : top?.kind === "ranks" ? "ranks" : null;
-  const onTab = (key: Tab | "search") => !railPage && tab === key;
+  const railPage: "settings" | null = top?.kind === "settings" ? "settings" : null;
+  const onTab = (key: Tab) => !railPage && tab === key;
   const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
     { key: "home", label: "首页", Icon: IHome, Filled: IHomeF },
     { key: "category", label: "分类", Icon: IGrid, Filled: IGridF },
@@ -89,7 +95,7 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
         <button className={`win-search-launch ${onTab("search") ? "is-selected" : ""}`}
           onClick={() => setTab("search")} aria-label="搜索">
           <ISearch size={19} strokeWidth={1.7} />
-          <span className="win-nav-copy">搜索你感兴趣的</span>
+          <span className="win-nav-copy">搜索片名、标签</span>
           <kbd className="win-nav-key">/</kbd>
         </button>
         <div className="win-nav-items">
@@ -101,12 +107,6 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
               <span className="win-nav-copy">{label}</span>
             </button>
           ))}
-          <button className={`win-nav-item ${railPage === "ranks" ? "is-selected" : ""}`}
-            aria-current={railPage === "ranks" ? "page" : undefined}
-            onClick={() => { if (railPage !== "ranks") push({ kind: "ranks" }); }}>
-            <span className="win-nav-symbol"><ITrophy size={21} strokeWidth={1.7} /></span>
-            <span className="win-nav-copy">排行榜</span>
-          </button>
           <button className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
             aria-current={railPage === "settings" ? "page" : undefined}
             onClick={() => { if (railPage !== "settings") push({ kind: "settings" }); }}>

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { APP_VERSION, fmt, fmtTime, isMobile, platform } from "../api";
+import { APP_VERSION, fmt, fmtTime, platform } from "../api";
 import { fetchVideoDetail, getActiveLineKey } from "../queries";
 import type { Detail } from "../types";
 import { useStore, type WatchProgress } from "../store";
 import { Avatar, Empty, Img, Modal, useLongPress } from "../components/ui";
-import { IChevR, IClock, IClose, ILogout, IPlayF, ISettings, IStar, ITrash, IUser } from "../icons";
+import SpaceSwitchModal from "../components/SpaceSwitchModal";
+import { IChevR, IClock, IClose, ILockF, ILogout, IPlayF, ISettings, IStar, ITrash, IUser } from "../icons";
 
 type FilterKind = "all" | "watching" | "finished";
 
@@ -90,7 +91,7 @@ export default function Profile({ wide }: { wide: boolean }) {
   const {
     user, setLoginOpen, logout, history, favs, getProgress,
     removeFav, removeHistory, clearHistory, push, lineBase, toast,
-    sourceProfileReady, sourceConfigured, restPoolAvailable,
+    sourceProfileReady, sourceConfigured, sourceProfile, activeSpaceId, restPoolAvailable,
   } = useStore(
     useShallow((s) => ({
       user: s.user,
@@ -107,6 +108,8 @@ export default function Profile({ wide }: { wide: boolean }) {
       toast: s.toast,
       sourceProfileReady: s.sourceProfileReady,
       sourceConfigured: s.sourceConfigured,
+      sourceProfile: s.sourceProfile,
+      activeSpaceId: s.activeSpaceId,
       restPoolAvailable: s.restPoolAvailable,
     })),
   );
@@ -117,6 +120,8 @@ export default function Profile({ wide }: { wide: boolean }) {
   const [loading, setLoading] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [actionItem, setActionItem] = useState<Detail | null>(null);
+  const [spaceOpen, setSpaceOpen] = useState(false);
+  const activeSpace = sourceProfile?.spaces.find((s) => s.id === activeSpaceId);
 
   const lineKey = lineBase || getActiveLineKey();
   const ids = useMemo(
@@ -208,14 +213,27 @@ export default function Profile({ wide }: { wide: boolean }) {
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 px-4 pb-2 flex items-center max-w-4xl mx-auto w-full" style={{ paddingTop: "calc(var(--sat, 0px) + 14px)" }}>
+      <div className="shrink-0 px-4 pb-2 flex items-center gap-2 max-w-4xl mx-auto w-full" style={{ paddingTop: "calc(var(--sat, 0px) + 14px)" }}>
         <div className="text-[22px] font-bold text-on leading-none">我的</div>
-        {isMobile && (
-          <button onClick={() => push({ kind: "settings" })} aria-label="设置"
-            className="ml-auto w-9 h-9 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on pressable">
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSpaceOpen(true)}
+            aria-label="空间"
+            className="h-9 px-3 rounded-full bg-s2 border border-line flex items-center gap-1.5 text-[12px] font-semibold text-on hover:border-primary pressable"
+          >
+            <ILockF size={13} className={activeSpace?.locked ? "text-primary" : "text-mut"} />
+            <span>{activeSpace?.name || "空间"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => push({ kind: "settings" })}
+            aria-label="设置"
+            className="w-9 h-9 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on pressable"
+          >
             <ISettings size={17} strokeWidth={1.7} />
           </button>
-        )}
+        </div>
       </div>
 
       <div
@@ -464,6 +482,7 @@ export default function Profile({ wide }: { wide: boolean }) {
           </div>
         )}
       </Modal>
+      <SpaceSwitchModal open={spaceOpen} onClose={() => setSpaceOpen(false)} />
     </div>
   );
 }

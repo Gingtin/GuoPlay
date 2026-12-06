@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -38,6 +39,7 @@ class MainActivity : TauriActivity() {
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
   private var lastNetworkHandle: Long? = null
   private var lostSinceLastAvailable: Boolean = false
+  private var media3Controller: Media3PlayerController? = null
 
   private external fun nativeRefreshNetwork()
   private external fun nativeTrimMediaCache()
@@ -222,8 +224,29 @@ class MainActivity : TauriActivity() {
     requestAllInsets()
   }
 
+  override fun onPause() {
+    super.onPause()
+    media3Controller?.onHostPause()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    media3Controller?.onHostStop()
+  }
+
+  override fun onPictureInPictureModeChanged(
+    isInPictureInPictureMode: Boolean,
+    newConfig: Configuration,
+  ) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    }
+    media3Controller?.onPipModeChanged(isInPictureInPictureMode)
+  }
+
   override fun onResume() {
     super.onResume()
+    media3Controller?.onHostResume()
     syncInsetsToWeb()
     requestAllInsets()
   }
@@ -231,6 +254,11 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     currentWebView = webView
+    webView.setBackgroundColor(Color.TRANSPARENT)
+    val media3 = media3Controller ?: Media3PlayerController(this, ::isTrustedAppOrigin).also {
+      media3Controller = it
+    }
+    media3.attachWebView(webView)
     attachInsetsListener(webView)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val delegate = webView.webViewClient
@@ -300,6 +328,9 @@ class MainActivity : TauriActivity() {
     webView.postDelayed({ syncInsetsToWeb() }, 800)
 
     webView.addJavascriptInterface(AndroidPlaybackBridge(webView), "__GUOPLAY_ANDROID__")
+    media3Controller?.let {
+      webView.addJavascriptInterface(it.jsBridge, "__GUOPLAY_MEDIA3__")
+    }
     // 媒体渲染配置（应用级已开启 hardwareAccelerated，避免多余离屏 LAYER_TYPE_HARDWARE 纹理拷贝）
     webView.settings.apply {
       mediaPlaybackRequiresUserGesture = false
@@ -332,6 +363,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    media3Controller?.release()
+    media3Controller = null
     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val cm = connectivityManager
     val cb = networkCallback

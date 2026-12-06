@@ -5,7 +5,7 @@ import { getActiveLineKey } from "../queries";
 import { rememberPostHot } from "../schemas";
 import type { Post, VideoCard } from "../types";
 import { useStore } from "../store";
-import { Masonry, RowCard } from "../components/cards";
+import { Masonry, RowCard, SkeletonRowCard, SkeletonWaterfallCard } from "../components/cards";
 import { Empty, Img } from "../components/ui";
 import { IBack, IChevR, IGrid, ITrophy } from "../icons";
 
@@ -84,46 +84,59 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
   if (sourceProfileReady && !sourceConfigured) {
     return (
       <div className="absolute inset-0 bg-bg flex items-center justify-center">
-        <Empty icon={<IGrid size={24} />} title="尚未导入数据源" sub="请先到设置中导入数据源配置" />
+        <Empty
+          icon={<IGrid size={24} />}
+          title="尚未导入数据源"
+          sub="导入外部配置后即可浏览分类频道与片库"
+          action="去导入"
+          onAction={() => push({ kind: "settings" })}
+        />
       </div>
     );
   }
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 px-4 pb-2 max-w-3xl mx-auto w-full" style={{ paddingTop: "calc(var(--sat, 0px) + 14px)" }}>
-        <div className="flex items-end gap-2.5">
-          <span className="text-[22px] font-bold text-on leading-none">分类</span>
-          <span className="text-[11px] text-mut pb-0.5">{CHANNELS.length + (restPoolAvailable ? 1 : 0)} 个频道</span>
+      <div className="shrink-0 bg-canvas border-b border-line px-4 pb-3" style={{ paddingTop: "calc(var(--sat, 0px) + 12px)" }}>
+        <div className="max-w-4xl mx-auto w-full flex items-end justify-between">
+          <div className="flex items-end gap-2.5">
+            <span className="text-[22px] font-bold text-on leading-none">分类</span>
+            <span className="text-[11px] text-mut pb-0.5 tabular-nums">{CHANNELS.length + (restPoolAvailable ? 1 : 0)} 个频道</span>
+          </div>
+          <button
+            onClick={() => push({ kind: "ranks" })}
+            className="h-8 px-3 rounded-full bg-s2 border border-line hover:border-primary flex items-center gap-1.5 text-[11.5px] font-semibold text-on pressable transition-colors"
+          >
+            <ITrophy size={13} className="text-primary" />
+            <span>热榜</span>
+          </button>
         </div>
       </div>
 
-      <div className="flex-1 scroll-y pb-24 pt-2 max-w-3xl mx-auto w-full">
+      <div className="flex-1 scroll-y pb-24 pt-4 max-w-4xl mx-auto w-full">
         {/* 排行榜入口 */}
         <button onClick={() => push({ kind: "ranks" })}
-          className="mx-4 mb-5 w-[calc(100%-2rem)] flex items-center gap-3 rounded-(--r-md) bg-s1 border border-line p-3.5 text-left pressable elev-1">
-          <span className="w-10 h-10 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center shrink-0"><ITrophy size={20} /></span>
-          <span className="flex-1">
-            <span className="block text-[14.5px] font-semibold text-on">排行榜</span>
-            <span className="block text-[10.5px] text-mut mt-0.5">热播榜 · 推荐榜 · 潜力榜</span>
+          className="mx-4 mb-6 w-[calc(100%-2rem)] flex items-center gap-3.5 rounded-xl bg-s1 border border-line hover:border-primary px-4 py-3 text-left pressable transition-colors">
+          <span className="w-10 h-10 rounded-xl bg-s2 border border-line text-primary flex items-center justify-center shrink-0"><ITrophy size={19} /></span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-[14.5px] font-bold text-on">排行榜</span>
+            <span className="block text-[11px] text-mut mt-0.5">热播榜 · 推荐榜 · 潜力榜</span>
           </span>
-          <IChevR size={16} className="text-mut" />
+          <IChevR size={16} className="text-mut shrink-0" />
         </button>
 
         {CHANNELS.map((c, ci) => {
           const list = rows[c.cate] || [];
           return (
-            <section key={c.cate} aria-label={c.name} className="mb-5 a-rise" style={{ animationDelay: `${Math.min(ci * 50, 300)}ms` }}>
+            <section key={c.cate} aria-label={c.name} className="mb-6 a-rise" style={{ animationDelay: `${Math.min(ci * 50, 300)}ms` }}>
               <button onClick={() => push({ kind: "channel", cate: c.cate, name: c.name })}
-                className="w-full flex items-center gap-2.5 px-4 mb-2.5 text-left pressable group">
-                <span className="w-[34px] h-[34px] rounded-(--r-sm) bg-s2 border border-line flex items-center justify-center shrink-0 text-primary">
-                  <IGrid size={18} strokeWidth={1.9} />
+                className="w-full flex items-center justify-between px-4 mb-3 text-left pressable group">
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="w-1.5 h-3.5 rounded-full bg-primary shrink-0" />
+                  <span className="text-[15px] font-bold text-on leading-tight shrink-0">{c.name}</span>
+                  <span className="text-[11px] text-mut truncate">{c.desc}</span>
                 </span>
-                <span className="flex-1 min-w-0">
-                  <span className="block text-[15px] font-semibold text-on leading-tight">{c.name}</span>
-                  <span className="block text-[10.5px] text-mut mt-0.5 truncate">{c.desc}</span>
-                </span>
-                <span className="flex items-center gap-0.5 text-[11.5px] text-mut group-hover:text-primary transition-colors">
+                <span className="flex items-center gap-0.5 text-[11.5px] font-medium text-mut group-hover:text-primary transition-colors shrink-0 ml-2">
                   全部<IChevR size={14} />
                 </span>
               </button>
@@ -151,45 +164,43 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
           );
         })}
 
-        {/* 吃瓜 */}
+        {/* 社区帖子 */}
         {restPoolAvailable && (
-          <section aria-label="社区帖子" className="mb-5 a-rise">
-          <button onClick={() => push({ kind: "posts" })}
-            className="w-full flex items-center gap-2.5 px-4 mb-2.5 text-left pressable group">
-            <span className="w-[34px] h-[34px] rounded-(--r-sm) bg-s2 border border-line flex items-center justify-center shrink-0 text-primary">
-              <IGrid size={18} strokeWidth={1.9} />
-            </span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-[15px] font-semibold text-on leading-tight">社区帖子</span>
-              <span className="block text-[10.5px] text-mut mt-0.5 truncate">圈内爆料 · 每日更新</span>
-            </span>
-            <span className="flex items-center gap-0.5 text-[11.5px] text-mut group-hover:text-primary transition-colors">
-              全部<IChevR size={14} />
-            </span>
-          </button>
-          <div className="scroll-x flex gap-3 px-4 snap-x">
-            {posts.map((post) => (
-              <button
-                key={post.id}
-                onClick={() => {
-                  rememberPostHot(lineKey, post.id, post.hot);
-                  push({ kind: "post", id: post.id });
-                }}
-                className="w-[110px] shrink-0 text-left snap-start pressable group">
-                <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s1 border border-line elev-1">
-                  <Img src={post.cover} />
-                  <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-12"
-                    style={{ background: "linear-gradient(to top, rgba(0, 0, 0, 0.65), transparent)" }}
-                  />
-                  <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[9px] font-semibold text-white/90 border border-white/10 tabular-nums">{fmt(post.hot)}</span>
-                </div>
-                <div className="mt-1.5 text-[11.5px] font-semibold text-on clamp-1 leading-tight group-hover:text-primary transition-colors">{post.title}</div>
-              </button>
-            ))}
-            {!posts.length && <PreviewStatus name="社区帖子" loading={loading.posts !== false} error={errors.posts} onRetry={() => void loadPreview("posts")} />}
-          </div>
-        </section>
+          <section aria-label="社区帖子" className="mb-6 a-rise">
+            <button onClick={() => push({ kind: "posts" })}
+              className="w-full flex items-center justify-between px-4 mb-3 text-left pressable group">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="w-1.5 h-3.5 rounded-full bg-dim shrink-0" />
+                <span className="text-[15px] font-bold text-on leading-tight shrink-0">社区帖子</span>
+                <span className="text-[11px] text-mut truncate">图文动态 · 每日更新</span>
+              </span>
+              <span className="flex items-center gap-0.5 text-[11.5px] font-medium text-mut group-hover:text-primary transition-colors shrink-0 ml-2">
+                全部<IChevR size={14} />
+              </span>
+            </button>
+            <div className="scroll-x flex gap-3 px-4 snap-x">
+              {posts.map((post) => (
+                <button
+                  key={post.id}
+                  onClick={() => {
+                    rememberPostHot(lineKey, post.id, post.hot);
+                    push({ kind: "post", id: post.id });
+                  }}
+                  className="w-[122px] shrink-0 text-left snap-start pressable group">
+                  <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s2 border border-line">
+                    <Img src={post.cover} />
+                    <div
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-12"
+                      style={{ background: "linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent)" }}
+                    />
+                    <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/60 text-[9.5px] font-medium text-white/90 tabular-nums">{fmt(post.hot)}</span>
+                  </div>
+                  <div className="mt-2 text-[12px] font-semibold text-on clamp-1 leading-snug group-hover:text-primary transition-colors">{post.title}</div>
+                </button>
+              ))}
+              {!posts.length && <PreviewStatus name="社区帖子" loading={loading.posts !== false} error={errors.posts} onRetry={() => void loadPreview("posts")} />}
+            </div>
+          </section>
         )}
 
         <div className="px-4 text-center text-[10.5px] text-dim pt-1">— 已展示全部频道 —</div>
@@ -200,10 +211,35 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
 }
 
 function PreviewStatus({ name, loading, error, onRetry }: { name: string; loading: boolean; error?: string; onRetry: () => void }) {
-  return <div className="h-[150px] flex flex-col justify-center items-start gap-2 text-[11.5px] text-dim px-1">
-    <span>{loading ? "加载中…" : error || "暂无内容"}</span>
-    {!loading && error && <button aria-label={`重试${name}`} onClick={onRetry} className="text-primary pressable">重试</button>}
-  </div>;
+  if (loading) {
+    return (
+      <div className="flex items-center gap-3 w-full">
+        <SkeletonRowCard />
+        <SkeletonRowCard />
+        <SkeletonRowCard />
+        <span className="text-[11.5px] text-dim shrink-0 px-1">加载中…</span>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="w-full rounded-xl bg-s1 border border-line px-4 py-3.5 flex items-center justify-between gap-3">
+        <span className="text-[12px] text-mut truncate">{error}</span>
+        <button
+          aria-label={`重试${name}`}
+          onClick={onRetry}
+          className="shrink-0 px-3.5 h-8 rounded-full bg-s2 border border-line hover:border-primary text-[11.5px] font-semibold text-primary pressable transition-colors"
+        >
+          重试
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="w-full h-[116px] rounded-xl bg-s1 border border-line flex items-center justify-center text-[12px] text-dim">
+      <span>暂无内容</span>
+    </div>
+  );
 }
 
 /* ================= 频道详情页 ================= */
@@ -261,25 +297,25 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 bg-s1 border-b border-line" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
+      <div className="shrink-0 bg-canvas border-b border-line" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
         <div className="px-3 pb-3 flex items-center gap-2.5 max-w-4xl mx-auto w-full">
-          <button onClick={onBack} aria-label="返回" className="w-10 h-10 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={20} /></button>
-          <span className="w-[38px] h-[38px] rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center"><IGrid size={20} strokeWidth={1.9} /></span>
+          <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable transition-colors"><IBack size={20} /></button>
+          <span className="w-9 h-9 rounded-xl bg-s2 border border-line text-primary flex items-center justify-center shrink-0"><IGrid size={18} strokeWidth={1.9} /></span>
           <div className="flex-1 min-w-0">
             <div className="text-[17px] font-bold text-on leading-tight">{name}</div>
-            <div className="text-[10.5px] text-mut tabular-nums">共 {items.length} 部 · 已加载 {page}/{Math.max(pages, 1)} 页</div>
+            <div className="text-[11px] text-mut tabular-nums">共 {items.length} 部 · 已加载 {page}/{Math.max(pages, 1)} 页</div>
           </div>
         </div>
         <div className="px-4 pb-3 flex gap-2 max-w-4xl mx-auto w-full">
           {(["最新", "最热", "高分"] as const).map((s) => (
             <button key={s} onClick={() => setSort(s)}
-              className={`px-4 h-8 rounded-(--r-ctl) text-[12px] font-semibold pressable transition-colors ${
-                sort === s ? "bg-primary text-on-primary shadow-xs" : "bg-s2 border border-line text-mut hover:text-on"
+              className={`px-4 h-8 rounded-full text-[12px] font-semibold pressable transition-colors ${
+                sort === s ? "bg-primary text-on-primary" : "bg-s2 border border-line text-mut hover:text-on"
               }`}>{s}</button>
           ))}
         </div>
       </div>
-      <div className="flex-1 scroll-y px-4 pt-3 pb-8 max-w-4xl mx-auto w-full">
+      <div className="flex-1 scroll-y px-4 pt-3.5 pb-8 max-w-4xl mx-auto w-full">
         {sorted.length ? (
           <Masonry
             videos={sorted}
@@ -299,10 +335,12 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
         ) : err ? (
           <Empty icon={<IGrid size={26} />} title="加载失败" sub={err} action="重试" onAction={loadMore} />
         ) : (
-          <div className="flex justify-center py-10"><div className="w-8 h-8 spinner" /></div>
+          <div className={`grid ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"} gap-3`}>
+            {Array.from({ length: wide ? 8 : 6 }).map((_, i) => <SkeletonWaterfallCard key={i} />)}
+          </div>
         )}
         <div ref={sentinel} className="h-10" />
-        {loading && <div className="flex justify-center py-3"><div className="w-6 h-6 spinner" /></div>}
+        {loading && sorted.length > 0 && <div className="flex justify-center py-3"><div className="w-6 h-6 spinner" /></div>}
         {!loading && page >= pages && sorted.length > 0 && (
           <div className="text-center text-[10.5px] text-dim py-3">— 已经到底啦 —</div>
         )}

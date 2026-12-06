@@ -123,32 +123,32 @@ export default function SpaceSwitchModal({
   return (
     <Modal open={open} onClose={onClose} width={380}>
       <div className="p-5">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {target && !targetId && (
             <button type="button" onClick={() => { setTarget(null); setPin(""); setConfirmPin(""); setError(""); }}
-              className="w-7 h-7 rounded-full bg-s3 border border-line text-mut hover:text-on pressable" aria-label="返回空间列表">←</button>
+              className="w-8 h-8 rounded-full bg-s2 border border-line text-mut hover:text-on hover:border-primary pressable transition-colors" aria-label="返回空间列表">←</button>
           )}
-          <div className="text-[15px] font-bold text-on">{title}</div>
+          <div className="text-[16px] font-bold text-on leading-tight">{title}</div>
         </div>
 
         {!sourceProfileReady ? (
-          <div className="text-[12px] text-mut py-6 text-center">正在读取空间配置…</div>
+          <div className="text-[12px] text-mut py-8 text-center">正在读取空间配置…</div>
         ) : !sourceProfile?.configured ? (
-          <div className="mt-3">
-            <div className="text-[12px] text-mut leading-relaxed py-2">
+          <div className="mt-3.5">
+            <div className="rounded-xl bg-s2 border border-line px-3.5 py-3 text-[12px] text-mut leading-relaxed">
               尚未导入数据源。请先到设置 → 数据源导入 source-profile.json。
             </div>
-            <div className="flex gap-2 mt-4">
-              <button type="button" onClick={onClose} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">关闭</button>
+            <div className="flex gap-2.5 mt-4">
+              <button type="button" onClick={onClose} className="flex-1 h-10 rounded-xl bg-s2 border border-line text-[12.5px] font-medium text-on hover:bg-s3 pressable transition-colors">关闭</button>
               <button type="button" onClick={() => { onClose(); push({ kind: "settings" }); }}
-                className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable">
+                className="flex-1 h-10 rounded-xl bg-primary text-[12.5px] font-bold text-on-primary pressable">
                 去设置导入
               </button>
             </div>
           </div>
         ) : target ? (
           <div className="mt-4">
-            <div className="rounded-xl bg-s2 border border-line px-3 py-2.5 text-[11.5px] text-mut leading-relaxed">
+            <div className="rounded-xl bg-s2 border border-line px-3.5 py-2.5 text-[12px] text-mut leading-relaxed">
               {mode === "setpin"
                 ? "为启用了密码锁的空间设置 4 到 32 位 PIN。设置完成后会进入该空间。"
                 : "该空间已启用密码锁，请输入 PIN。收藏、进度、历史和搜索记录按空间独立保存。"}
@@ -160,7 +160,7 @@ export default function SpaceSwitchModal({
               onKeyDown={(e) => { if (e.key === "Enter") void submitPin(); }}
               placeholder={mode === "setpin" ? "设置 PIN" : "输入 PIN"}
               autoComplete="off"
-              className="w-full mt-3 h-10 px-3 rounded-(--r-ctl) bg-s1 border border-line text-[13px] text-on outline-none focus:border-primary"
+              className="w-full mt-3 h-10 px-3.5 rounded-xl bg-s2 border border-line text-[13px] text-on placeholder-dim outline-none focus:border-primary transition-colors"
             />
             {mode === "setpin" && (
               <input
@@ -170,35 +170,37 @@ export default function SpaceSwitchModal({
                 onKeyDown={(e) => { if (e.key === "Enter") void submitPin(); }}
                 placeholder="再次输入 PIN"
                 autoComplete="off"
-                className="w-full mt-2 h-10 px-3 rounded-(--r-ctl) bg-s1 border border-line text-[13px] text-on outline-none focus:border-primary"
+                className="w-full mt-2.5 h-10 px-3.5 rounded-xl bg-s2 border border-line text-[13px] text-on placeholder-dim outline-none focus:border-primary transition-colors"
               />
             )}
             {error && <div role="alert" className="text-[11.5px] text-danger mt-2">{error}</div>}
-            <div className="flex gap-2 mt-4">
-              <button type="button" onClick={onClose} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">取消</button>
+            <div className="flex gap-2.5 mt-4">
+              <button type="button" onClick={onClose} className="flex-1 h-10 rounded-xl bg-s2 border border-line text-[12.5px] font-medium text-on hover:bg-s3 pressable transition-colors">取消</button>
               <button type="button" disabled={busy} onClick={() => void submitPin()}
-                className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable disabled:opacity-60">
+                className="flex-1 h-10 rounded-xl bg-primary text-[12.5px] font-bold text-on-primary pressable disabled:opacity-60">
                 {busy ? "处理中…" : mode === "setpin" ? "设置并进入" : "解锁进入"}
               </button>
             </div>
           </div>
         ) : (
-          <div className="mt-3 divide-y divide-line rounded-xl bg-s1 border border-line overflow-hidden">
+          <div className="mt-3.5 divide-y divide-line rounded-xl bg-s2 border border-line overflow-hidden">
             {sourceProfile.spaces.map((space) => {
               const active = space.id === activeSpaceId;
               return (
                 <button key={space.id} type="button" onClick={() => choose(space)}
-                  className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable hover:bg-s2">
-                  <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">
+                  className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable hover:bg-s3 transition-colors">
+                  <span className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                    active ? "bg-pc text-on-pc" : "bg-s3 border border-line text-mut"
+                  }`}>
                     {space.locked ? <ILockF size={14} /> : <IChevR size={14} />}
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="block text-[12.5px] font-semibold text-on truncate">{space.name}</span>
-                    <span className="block text-[10.5px] text-mut mt-0.5">
+                    <span className="block text-[13px] font-semibold text-on truncate">{space.name}</span>
+                    <span className="block text-[11px] text-mut mt-0.5">
                       {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.uiMode === "feed" ? "刷剧" : "选剧"}
                     </span>
                   </span>
-                  {active ? <ICheck size={16} className="text-primary" /> : <IChevR size={15} className="text-mut" />}
+                  {active ? <ICheck size={16} className="text-primary shrink-0" /> : <IChevR size={15} className="text-mut shrink-0" />}
                 </button>
               );
             })}

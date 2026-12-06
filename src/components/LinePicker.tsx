@@ -185,9 +185,9 @@ function Row({
   const effectiveHealth = probe?.health ?? item.health;
   const penalized = !!effectiveHealth && (effectiveHealth.penalty_level > 0 || effectiveHealth.consecutive_failures > 0);
   return (
-    <div className="flex items-center gap-2 px-3.5 py-2.5" style={current ? { background: "var(--p-s3-70)" } : undefined}>
+    <div className="flex items-center gap-2.5 px-3.5 py-3 transition-colors" style={current ? { background: "var(--p-s3-70)" } : undefined}>
       <button onClick={() => onPick(item.url)} disabled={disabled} className="flex-1 min-w-0 text-left pressable disabled:opacity-60">
-        <div className="flex items-center gap-1.5 text-[12.5px] text-on">
+        <div className="flex items-center gap-1.5 text-[13px] font-medium text-on">
           <span className="truncate">{item.name || item.host || hostOf(item.url)}</span>
           {current && <ICheck size={13} className="text-mint shrink-0" />}
         </div>
@@ -199,7 +199,7 @@ function Row({
           onClick={() => onReset(item.url)}
           disabled={busy || disabled}
           title="重置该线路熔断状态"
-          className="shrink-0 h-7 px-2 rounded-(--r-sm) text-[10.5px] text-amber pressable disabled:opacity-50"
+          className="shrink-0 h-7 px-2.5 rounded-lg border border-line text-[10.5px] font-medium text-amber pressable disabled:opacity-50"
           style={{ background: "var(--p-s4-80)" }}>
           重置
         </button>
@@ -207,7 +207,7 @@ function Row({
       <button
         onClick={() => onProbe(item.url)}
         disabled={busy || disabled}
-        className="shrink-0 h-7 px-2.5 rounded-(--r-sm) bg-s4 text-[11px] text-on-80 pressable disabled:opacity-50">
+        className="shrink-0 h-7 px-2.5 rounded-lg bg-s3 border border-line text-[11px] font-medium text-on-85 hover:border-primary pressable disabled:opacity-50 transition-colors">
         检测
       </button>
     </div>
@@ -377,11 +377,11 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
 
   const body = (
     <div className="flex flex-col min-h-0" style={{ maxHeight: isMobile ? "74vh" : "min(72vh, 620px)" }}>
-      <div className="shrink-0 flex items-center gap-2 px-4 pt-3 pb-2">
-        <span className="w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary"><ISettings size={16} /></span>
+      <div className="shrink-0 flex items-center gap-2.5 px-4 pt-3.5 pb-3 border-b border-line">
+        <span className="w-8 h-8 rounded-xl bg-s2 border border-line flex items-center justify-center text-primary shrink-0"><ISettings size={16} /></span>
         <div className="flex-1 min-w-0">
-          <div className="text-[14px] font-bold text-on leading-tight">线路</div>
-          <div className="text-[10.5px] text-mut mt-0.5 truncate">当前：{state ? hostOf(state.base) : "读取中…"}</div>
+          <div className="text-[15px] font-bold text-on leading-tight">线路</div>
+          <div className="text-[11px] text-mut mt-0.5 truncate">当前：{state ? hostOf(state.base) : "读取中…"}</div>
         </div>
         {hasPenalized && (
           <button
@@ -393,20 +393,21 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
             {resetting ? "重置中…" : "一键重置熔断"}
           </button>
         )}
-        <button onClick={onClose} aria-label="关闭" className="w-8 h-8 rounded-full flex items-center justify-center text-mut pressable"
-          style={{ background: "var(--p-s3-80)" }}><IClose size={16} /></button>
+        <button onClick={onClose} aria-label="关闭" className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on pressable transition-colors">
+          <IClose size={16} />
+        </button>
       </div>
 
-      <div className="flex-1 scroll-y px-3 pb-4">
-        <div className="flex items-center gap-2 px-1 mt-1 mb-1.5">
-          <span className="text-[10.5px] font-semibold text-dim tracking-wide">固定线路</span>
-          <span className="text-[10px] text-dim">支持登录 · 按健康与延迟排序</span>
+      <div className="flex-1 scroll-y px-4 pt-3 pb-5">
+        <div className="flex items-center gap-2 px-0.5 mb-2">
+          <span className="text-[11px] font-bold text-mut tracking-wide">固定线路</span>
+          <span className="text-[10.5px] text-dim">支持登录 · 按健康与延迟排序</span>
           <button onClick={() => probe(fixedSorted, "fixed")} disabled={busyAll || !fixedSorted.length}
-            className="ml-auto text-[10.5px] text-primary pressable disabled:opacity-50">
+            className="ml-auto text-[11px] font-medium text-primary pressable disabled:opacity-50">
             {probing === "fixed" ? "检测中…" : "全部检测"}
           </button>
         </div>
-        <div className="rounded-(--r-md) bg-s2 border border-line divide-y divide-line overflow-hidden">
+        <div className="rounded-xl bg-s2 border border-line divide-y divide-line overflow-hidden">
           {fixedSorted.map((it) => (
             <Row
               key={it.url}
@@ -422,18 +423,18 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
               onReset={(u) => { void resetHealth(u); }}
             />
           ))}
-          {!fixedSorted.length && <div className="px-3.5 py-3 text-[11px] text-mut">读取中…</div>}
+          {!fixedSorted.length && <div className="px-3.5 py-3 text-[11.5px] text-mut">读取中…</div>}
         </div>
 
-        <div className="flex items-center gap-2 px-1 mt-4 mb-1.5">
-          <span className="text-[10.5px] font-semibold text-dim tracking-wide">镜像线路</span>
-          <span className="text-[10px] text-dim">一般可直连 · 仅游客浏览</span>
+        <div className="flex items-center gap-2 px-0.5 mt-4 mb-2">
+          <span className="text-[11px] font-bold text-mut tracking-wide">镜像线路</span>
+          <span className="text-[10.5px] text-dim">一般可直连 · 仅游客浏览</span>
           <button onClick={() => { void readMirrors(); }} disabled={loadingMirrors}
-            className="ml-auto inline-flex items-center gap-1 text-[10.5px] text-primary pressable disabled:opacity-50">
+            className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary pressable disabled:opacity-50">
             <IRefresh size={12} />{loadingMirrors ? "获取中…" : "刷新"}
           </button>
         </div>
-        <div className="rounded-(--r-md) bg-s2 border border-line divide-y divide-line overflow-hidden">
+        <div className="rounded-xl bg-s2 border border-line divide-y divide-line overflow-hidden">
           {loadingMirrors && <div className="flex justify-center py-6"><div className="w-6 h-6 spinner" /></div>}
           {!loadingMirrors && mirrorErr && (
             <div className="px-3.5 py-3">

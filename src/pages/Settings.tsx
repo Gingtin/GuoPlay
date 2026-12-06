@@ -6,7 +6,7 @@ import { Modal, Toggle } from "../components/ui";
 import SpaceSwitchModal from "../components/SpaceSwitchModal";
 import LinePicker from "../components/LinePicker";
 import { copyPlaybackLog, initPlaybackLog, setPlaybackLog, usePlaybackLog } from "../playbackDiagnostics";
-import { IBack, IBoltF, IBroom, ICheck, IChevR, IClock, IDownload, IGrid, IInfo, ILink, ILockF, IMoon, IPlayF, IRefresh, ISettings, IStarF, ISun, IVolMute } from "../icons";
+import { IBack, IBoltF, IBroom, ICheck, IChevR, IClock, IDownload, IInfo, ILink, ILockF, IMoon, IPlayF, IRefresh, ISettings, IStarF, ISun, IVolMute } from "../icons";
 
 function fmtBytes(bytes: number): string {
   const b = Math.max(0, Number(bytes) || 0);
@@ -15,10 +15,10 @@ function fmtBytes(bytes: number): string {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-/* 独立设置页：线路 / 外观 / 播放 / 本地数据 / 清理缓存 / 网络诊断 / 关于 */
+/* 独立设置页：数据源 / 线路 / 空间 / 外观 / 播放 / 本地数据 / 网络诊断 / 关于 */
 export default function Settings({ onBack, wide }: { onBack: () => void; wide: boolean }) {
   const {
-    theme, setTheme, favs, history, muteOnStartup, setMuteOnStartup, homeMode, setHomeMode,
+    theme, setTheme, favs, history, muteOnStartup, setMuteOnStartup,
     strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity, toast,
     autoNext, setAutoNext, screenDim, setScreenDim, sleepTimerMinutes, sleepTimerDeadline, setSleepTimer,
     exportUserData, importUserData, lineBase, syncActiveLine, playbackRate,
@@ -31,8 +31,6 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
       history: s.history,
       muteOnStartup: s.muteOnStartup,
       setMuteOnStartup: s.setMuteOnStartup,
-      homeMode: s.homeMode,
-      setHomeMode: s.setHomeMode,
       strictSecurity: s.strictSecurity,
       strictSecurityReady: s.strictSecurityReady,
       securityPending: s.securityPending,
@@ -288,83 +286,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             </div>
           </Section>
 
-          {platform === "android" && (
-            <Section title="屏幕与显示优化">
-              <div className="px-3.5 py-3">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-mint" />
-                  <span className="text-[12.5px] font-bold text-on">显示优化与追剧守护已就绪</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 mt-2.5 text-[10.5px]">
-                  <div className="p-2 rounded-lg bg-s2 border border-line">
-                    <div className="text-dim">色彩模式</div>
-                    <div className="font-semibold text-on mt-0.5">暗夜碳灰护眼层次</div>
-                  </div>
-                  <div className="p-2 rounded-lg bg-s2 border border-line">
-                    <div className="text-dim">刷新率</div>
-                    <div className="font-semibold text-primary mt-0.5">120Hz LTPO 动态高刷</div>
-                  </div>
-                  <div className="p-2 rounded-lg bg-s2 border border-line">
-                    <div className="text-dim">播放守护</div>
-                    <div className="font-semibold text-on mt-0.5">播放常亮与媒体会话联动</div>
-                  </div>
-                  <div className="p-2 rounded-lg bg-s2 border border-line">
-                    <div className="text-dim">解码加速</div>
-                    <div className="font-semibold text-amber mt-0.5">硬件多媒体硬解加速</div>
-                  </div>
-                </div>
-
-                <div className="mt-3 pt-3 border-t border-line">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[12px] font-semibold text-on">夜间微光护眼调光</span>
-                    <span className="text-[11px] font-bold text-primary tabular-nums">
-                      {screenDim === 0 ? "原生亮度" : `已压暗 ${Math.round(screenDim * 100)}%`}
-                    </span>
-                  </div>
-                  <div className="text-[10.5px] text-mut mb-2 leading-relaxed">
-                    在系统最低亮度基础上进一步压暗，暗光环境下观看柔和舒适不刺眼。
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="0.65"
-                    step="0.05"
-                    value={screenDim}
-                    onChange={(e) => setScreenDim(parseFloat(e.target.value))}
-                    className="w-full h-1.5 bg-s3 rounded-lg appearance-none cursor-pointer accent-primary"
-                  />
-                </div>
-              </div>
-            </Section>
-          )}
-
-          <Section title="首页与播放">
-            <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IGrid size={16} /></span>
-              <div className="flex-1 min-w-0">
-                <div className="text-[12.5px] text-on font-medium">首页展示模式</div>
-                <div className="text-[10.5px] text-mut mt-0.5">
-                  {homeMode === "hall" ? "选剧大厅（海报网格与继续观看）" : "全屏刷剧（上下滑动流式播放）"}
-                </div>
-              </div>
-              <div className="flex bg-s2 rounded-xl p-0.5 border border-line shrink-0">
-                <button
-                  type="button"
-                  onClick={() => { setHomeMode("hall"); toast("已切换为选剧大厅模式", "ok"); }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${homeMode === "hall" ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"}`}
-                >
-                  选剧
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setHomeMode("feed"); toast("已切换为全屏刷剧模式", "ok"); }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${homeMode === "feed" ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"}`}
-                >
-                  刷剧
-                </button>
-              </div>
-            </div>
-
+          <Section title="播放与显示">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IPlayF size={15} /></span>
               <div className="flex-1 min-w-0">
@@ -382,6 +304,29 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
               <Toggle on={muteOnStartup} onChange={setMuteOnStartup} label="启动时静音" />
             </div>
+
+            {platform === "android" && (
+              <div className="px-3.5 py-3">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[12.5px] font-medium text-on">夜间微光护眼调光</span>
+                  <span className="text-[11px] font-bold text-primary tabular-nums">
+                    {screenDim === 0 ? "原生亮度" : `已压暗 ${Math.round(screenDim * 100)}%`}
+                  </span>
+                </div>
+                <div className="text-[10.5px] text-mut mb-2 leading-relaxed">
+                  在系统最低亮度基础上进一步叠加暗光遮罩，暗光环境下观影更柔和。
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.65"
+                  step="0.05"
+                  value={screenDim}
+                  onChange={(e) => setScreenDim(parseFloat(e.target.value))}
+                  className="w-full h-1.5 bg-s3 rounded-lg appearance-none cursor-pointer accent-primary"
+                />
+              </div>
+            )}
 
             <div className="flex flex-col gap-2 px-3.5 py-3">
               <div className="flex items-center justify-between">
@@ -487,7 +432,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 <div className="text-[12.5px] text-on font-medium">{activeSpace?.name || "默认片库"}</div>
                 <div className="text-[10.5px] text-mut mt-0.5">
                   {sourceProfile?.configured
-                    ? `${activeSpace?.uiMode === "feed" ? "全屏刷剧" : "选剧大厅"} · ${activeSpace?.theme === "amoled" ? "纯黑主题" : activeSpace?.theme === "light" ? "浅色主题" : "深色主题"}`
+                    ? `影院片库 · ${activeSpace?.theme === "amoled" ? "纯黑主题" : activeSpace?.theme === "light" ? "浅色主题" : "深色主题"}`
                     : "尚未导入数据源"}
                 </div>
               </div>

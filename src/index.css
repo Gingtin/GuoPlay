@@ -696,3 +696,46 @@ html.theme-light .article-body { color: rgba(17,19,24,.84); }
 .hg-tabbar button:focus-visible,
 .hg-player-ui button:focus,
 .hg-player-ui button:focus-visible { outline: none; }
+
+/* ===================================================================
+   Android Media3 原生底层视频穿孔透明规则
+   仅在 html.is-media3-active 且祖先路径包含 .hg-media3-surface 时透出舞台，
+   顶栏 header、CinemaDetailShelf、Sheet、Modal、PlaybackLock 与正文保持实色遮挡。
+   =================================================================== */
+html.is-media3-active,
+html.is-media3-active body,
+html.is-media3-active #root,
+html.is-media3-active .win-main {
+  background: transparent !important;
+}
+html.is-media3-active .win-main > div:not(:has(.hg-media3-surface)):not(.hg-tabbar) {
+  visibility: hidden !important;
+}
+html.is-media3-active .bg-canvas:has(.hg-media3-surface),
+html.is-media3-active .bg-bg:has(.hg-media3-surface),
+html.is-media3-active .bg-black:has(.hg-media3-surface),
+html.is-media3-active .player-root:has(.hg-media3-surface),
+html.is-media3-active .player-surface:has(.hg-media3-surface) {
+  background: transparent !important;
+}
+html.is-media3-active .scroll-y:has(.hg-media3-surface) > :not(:has(.hg-media3-surface)) {
+  background: var(--p-bg);
+}
+html.is-media3-active.is-media3-pip .hg-player-ui {
+  background: transparent !important;
+}
+html.is-media3-active.is-media3-pip .hg-player-ui > header,
+html.is-media3-active.is-media3-pip .hg-player-ui .cinema-detail-shelf,
+html.is-media3-active.is-media3-pip .hg-player-ui aside,
+html.is-media3-active.is-media3-pip .desktop-controls,
+html.is-media3-active.is-media3-pip [data-playback-lock-shield] {
+  display: none !important;
+}
+html.is-media3-active.is-media3-pip .hg-player-ui .player-root {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 45 !important;
+  background: transparent !important;
+}

@@ -5,6 +5,7 @@ import { fetchPostDetail, getActiveLineKey } from "../queries";
 import { getRememberedPostHot, rememberPostHot } from "../schemas";
 import type { Post } from "../types";
 import { useStore, type ArticleFontSize } from "../store";
+import { SkeletonWaterfallCard } from "../components/cards";
 import { Empty, ImageLightbox, Img } from "../components/ui";
 import Player from "../components/Player";
 import { IBack, IFireF, IPlayF } from "../icons";
@@ -61,12 +62,14 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 flex items-center gap-2 px-3 bg-s1 border-b border-line pb-2.5" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
-        <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={19} /></button>
-        <span className="text-[16px] font-bold text-on">果果社区</span>
-        <span className="text-[11px] text-mut ml-1">圈内爆料</span>
+      <div className="shrink-0 bg-canvas border-b border-line px-3 pb-2.5" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
+        <div className="flex items-center gap-2 max-w-4xl mx-auto w-full">
+          <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable transition-colors"><IBack size={19} /></button>
+          <span className="text-[17px] font-bold text-on">社区帖子</span>
+          <span className="text-[11px] text-mut ml-1">图文动态</span>
+        </div>
       </div>
-      <div className="flex-1 scroll-y px-4 pt-3.5 pb-8 max-w-4xl mx-auto w-full">
+      <div className="flex-1 scroll-y px-4 pt-4 pb-8 max-w-4xl mx-auto w-full">
         {items.length ? (
           <div className={`grid ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"} gap-3`}>
             {items.map((p) => (
@@ -77,13 +80,13 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
                   push({ kind: "post", id: p.id });
                 }}
                 className="w-full text-left pressable group block">
-                <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s1 border border-line elev-1">
+                <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s2 border border-line">
                   <Img src={p.cover} />
                   <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-14"
-                    style={{ background: "linear-gradient(to top, rgba(0, 0, 0, 0.65), transparent)" }}
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-12"
+                    style={{ background: "linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent)" }}
                   />
-                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-semibold text-white/95 border border-white/10 tabular-nums">
+                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 text-[10px] font-medium text-white/95 tabular-nums">
                     <IFireF size={10} className="text-amber" />
                     <span>{fmt(p.hot)}</span>
                   </span>
@@ -95,11 +98,13 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
             ))}
           </div>
         ) : loading ? (
-          <div className="flex justify-center py-12"><div className="w-8 h-8 spinner" /></div>
+          <div className={`grid ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"} gap-3`}>
+            {Array.from({ length: wide ? 8 : 6 }).map((_, i) => <SkeletonWaterfallCard key={i} />)}
+          </div>
         ) : err ? (
           <Empty icon={<IFireF size={26} />} title="加载失败" sub={err} action="重试" onAction={() => { void loadMore(); }} />
         ) : (
-          <Empty icon={<IFireF size={26} />} title="暂无吃瓜内容" sub="稍后再来看看" />
+          <Empty icon={<IFireF size={26} />} title="暂无社区内容" sub="稍后再来看看" />
         )}
         <div ref={sentinel} className="h-10" />
         {loading && items.length > 0 && <div className="flex justify-center py-2"><div className="w-6 h-6 spinner" /></div>}
@@ -162,39 +167,49 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
       <div
-        className="shrink-0 flex items-center gap-2 px-2 bg-s1 border-b border-line"
+        className="shrink-0 bg-canvas border-b border-line px-3"
         style={{
-          paddingTop: isMobile ? "calc(var(--sat, 0px) + 6px)" : 4,
-          paddingBottom: isMobile ? 6 : 4,
-          minHeight: 44,
+          paddingTop: isMobile ? "calc(var(--sat, 0px) + 8px)" : 6,
+          paddingBottom: isMobile ? 8 : 6,
         }}
       >
-        <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={19} /></button>
-        <span className="text-[13.5px] font-semibold text-on">吃瓜详情</span>
-        <div className="ml-auto flex items-center bg-s2 rounded-full p-0.5 border border-line" role="group" aria-label="正文字号">
-          {FONT_OPTIONS.map((opt) => (
-            <button
-              key={opt.size}
-              type="button"
-              onClick={() => setArticleFontSize(opt.size)}
-              className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold transition-colors ${
-                articleFontSize === opt.size ? "bg-primary text-on-primary" : "text-mut hover:text-on"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2 max-w-3xl mx-auto w-full min-h-[38px]">
+          <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable transition-colors"><IBack size={19} /></button>
+          <span className="text-[14.5px] font-bold text-on">帖子详情</span>
+          <div className="ml-auto flex items-center bg-s2 rounded-full p-0.5 border border-line" role="group" aria-label="正文字号">
+            {FONT_OPTIONS.map((opt) => (
+              <button
+                key={opt.size}
+                type="button"
+                onClick={() => setArticleFontSize(opt.size)}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
+                  articleFontSize === opt.size ? "bg-primary text-on-primary" : "text-mut hover:text-on"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="flex-1 scroll-y pb-8 max-w-3xl mx-auto w-full">
+      <div className="flex-1 scroll-y flex flex-col w-full">
         {err ? (
-          <Empty icon={<IFireF size={26} />} title="加载失败" sub={err} action="重试" onAction={() => setRetrySeq((n) => n + 1)} />
+          <div className="flex-1 bg-bg max-w-3xl mx-auto w-full pb-10">
+            <Empty icon={<IFireF size={26} />} title="加载失败" sub={err} action="重试" onAction={() => setRetrySeq((n) => n + 1)} />
+          </div>
         ) : !post ? (
-          <div className="flex justify-center py-12"><div className="w-8 h-8 spinner" /></div>
+          <div className="flex-1 bg-bg max-w-3xl mx-auto w-full pb-10 animate-pulse">
+            <div className="w-full bg-s2" style={{ height: "min(40vh, 360px)" }} />
+            <div className="px-4 pt-4 space-y-3">
+              <div className="w-4/5 h-5 rounded-md bg-s2" />
+              <div className="w-2/5 h-3.5 rounded-md bg-s2" />
+              <div className="w-full h-24 rounded-xl bg-s1 border border-line" />
+            </div>
+          </div>
         ) : (
           <>
-            <div className="relative w-full bg-black" style={{ height: "min(40vh, 360px)" }}>
+            <div className="relative shrink-0 w-full max-w-3xl mx-auto bg-black" style={{ height: "min(40vh, 360px)" }}>
               {play && post.video_url ? (
                 <Player src={post.video_url} poster={cover(post.cover)} autoPlay active={active} controls muted={muted}
                   onToggleMute={() => setMuted((m) => !m)} diagnosticContext={{ video_id: id, active }} className="w-full h-full" />
@@ -211,7 +226,7 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
                   <Img src={post.cover} eager />
                   {post.video_url && (
                     <span className="absolute inset-0 flex items-center justify-center">
-                      <span className="w-14 h-14 rounded-full bg-black/50 backdrop-blur-sm border border-white/15 flex items-center justify-center elev-2">
+                      <span className="w-14 h-14 rounded-full bg-black/55 border border-white/15 flex items-center justify-center">
                         <IPlayF size={24} className="text-white ml-0.5" />
                       </span>
                     </span>
@@ -219,22 +234,28 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
                 </button>
               )}
             </div>
-            <div className="px-4 pt-3.5">
+            <div className="flex-1 bg-bg w-full">
+              <div className="max-w-3xl mx-auto px-4 pt-4 pb-10">
               <h1 className="text-[17px] font-bold text-on leading-snug">{post.title}</h1>
-              <div className="flex items-center gap-2 mt-2 text-[10.5px] text-mut">
-                <span>{post.publish_time || post.created_at}</span>
-                <span className="flex items-center gap-1"><IFireF size={10} className="text-amber" />{fmt(displayHot)}</span>
+              <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-mut tabular-nums">
+                {(post.publish_time || post.created_at) && <span>{post.publish_time || post.created_at}</span>}
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-s2 border border-line text-on">
+                  <IFireF size={10} className="text-amber" />
+                  {fmt(displayHot)}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-1.5 mt-2.5">
-                {(post.tags || []).slice(0, 8).map((t) => (
-                  <span key={t} className="px-2 py-0.5 rounded-(--r-ctl) bg-s2 border border-line text-[10.5px] text-mut">#{t}</span>
-                ))}
-              </div>
+              {!!post.tags?.length && (
+                <div className="flex flex-wrap gap-1.5 mt-3">
+                  {post.tags.slice(0, 8).map((t) => (
+                    <span key={t} className="px-2.5 py-0.5 rounded-full bg-s2 border border-line text-[11px] text-mut">#{t}</span>
+                  ))}
+                </div>
+              )}
               {post.content && (
                 (isHtml(post.content) || (!strictSecurity && /<[a-z][\s\S]*>/i.test(post.content)))
                   ? (
                     <div
-                      className="article-body mt-3.5"
+                      className="article-body mt-4"
                       style={{ "--article-fs": `${articleFontSize}px` } as React.CSSProperties}
                       onClick={(e) => {
                         const target = e.target as HTMLElement | null;
@@ -253,13 +274,14 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
                     />
                   ) : (
                     <div
-                      className="mt-3.5 rounded-(--r-md) bg-s1 border border-line p-3.5 leading-relaxed text-on whitespace-pre-wrap"
+                      className="mt-4 rounded-xl bg-s1 border border-line p-4 leading-relaxed text-on whitespace-pre-wrap"
                       style={{ fontSize: `${articleFontSize}px` }}
                     >
                       {post.content}
                     </div>
                   )
               )}
+              </div>
             </div>
           </>
         )}

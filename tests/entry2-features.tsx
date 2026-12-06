@@ -142,7 +142,7 @@ try {
   assert(useStore.getState().skipRules[888]?.head === 12 && useStore.getState().skipRules[888]?.tail === 18, "skipRules imported accurately");
 
   // =========================================================================
-  // 2. Home 新版分段开关（选剧 / 刷剧）切换零崩溃
+  // 2. Home 影院大厅搜索入口与分类筛选切换零崩溃
   // =========================================================================
   api.feed = async (page = 1, size = 20): Promise<Paged<VideoCard>> => ({
     items: [makeCard(100 + page)],
@@ -161,22 +161,15 @@ try {
     await flushMicrotasks();
   });
 
-  const clickTab = async (name: string) => {
-    const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((el) => el.textContent?.trim() === name) as HTMLElement | undefined;
-    assert(!!tab, `found Home segmented tab: ${name}`);
-    await act(async () => {
-      tab!.click();
-      await flushMicrotasks();
-    });
-  };
-
-  await clickTab("刷剧");
-  assert(useStore.getState().homeMode === "feed", "Home segmented tab switches hall -> feed");
-  await clickTab("选剧");
-  assert(useStore.getState().homeMode === "hall", "Home segmented tab switches feed -> hall");
-  await clickTab("刷剧");
-  await clickTab("选剧");
-  assert((document.body.textContent || "").includes("今日热播"), "Home repeated segmented tab switches zero crash");
+  const searchBtn = document.querySelector('button[aria-label="搜索"]') as HTMLElement | null;
+  assert(!!searchBtn, "Home Cinema Hall renders top search button");
+  const chipBtn = Array.from(document.querySelectorAll("button")).find((el) => el.textContent?.trim() === "全部精选") as HTMLElement | undefined;
+  assert(!!chipBtn, "Home Cinema Hall renders category filter chips");
+  await act(async () => {
+    chipBtn!.click();
+    await flushMicrotasks();
+  });
+  assert((document.body.textContent || "").includes("今日热播"), "Home Cinema Hall chip interaction zero crash");
 
   // =========================================================================
   // 3. Profile 解除 12 条截断 + 过滤 + Modal 清空历史

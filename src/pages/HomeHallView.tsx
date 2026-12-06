@@ -54,9 +54,8 @@ const CATEGORY_CHIPS: readonly ChipItem[] = [
 
 /** 首页海报选剧大厅视图 */
 export default function HomeHallView({ wide = false }: { active: boolean; bottomInset: number; wide?: boolean }) {
-  const { setHomeMode, history, getProgress, push, setTab, toast, lineBase, sourceEpoch } = useStore(
+  const { history, getProgress, push, setTab, toast, lineBase, sourceEpoch } = useStore(
     useShallow((s) => ({
-      setHomeMode: s.setHomeMode,
       history: s.history,
       getProgress: s.getProgress,
       push: s.push,
@@ -325,51 +324,25 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
 
   return (
     <div className="absolute inset-0 bg-canvas flex flex-col text-on select-none">
-      {/* 极简顶部导航栏：品牌 + 分段模式切换（选剧 / 刷剧） + 搜索 */}
+      {/* 影院顶栏：品牌 + 一体化搜索胶囊 */}
       <header
         className="shrink-0 z-20 px-4 pb-2.5 bg-canvas border-b border-line"
         style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}
       >
-        <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
+        <div className="max-w-4xl mx-auto flex items-center gap-3">
           <div className="flex items-center gap-2 shrink-0">
             <Logo size={26} />
             <span className="text-[16px] font-bold tracking-tight text-on">果果</span>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="首页模式"
-            className="inline-flex items-center p-0.5 rounded-full bg-s2 border border-line"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected
-              className="px-3.5 h-7 rounded-full text-[12px] font-bold bg-primary text-on-primary shadow-xs"
-            >
-              选剧
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              onClick={() => {
-                setHomeMode("feed");
-                toast("已切换为全屏刷剧", "ok");
-              }}
-              className="px-3.5 h-7 rounded-full text-[12px] font-semibold text-mut hover:text-on transition-colors pressable"
-            >
-              刷剧
-            </button>
           </div>
 
           <button
             type="button"
             onClick={() => setTab("search")}
             aria-label="搜索"
-            className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on transition-colors pressable shrink-0"
+            className="flex-1 max-w-md ml-auto h-9 px-3.5 rounded-full bg-s1 border border-line hover:border-primary flex items-center gap-2 text-mut hover:text-on transition-colors pressable"
           >
-            <ISearch size={15} strokeWidth={2} />
+            <ISearch size={15} strokeWidth={2} className="shrink-0" />
+            <span className="text-[12.5px] truncate">搜索剧名、题材、标签…</span>
           </button>
         </div>
       </header>
