@@ -538,6 +538,15 @@ impl PersistSignal {
         ctrl.shutdown = true;
         self.cvar.notify_one();
     }
+
+    fn discard_and_shutdown(&self) {
+        let mut ctrl = lock_unpoisoned(&self.control);
+        ctrl.pending_urgent = false;
+        ctrl.pending_routine = false;
+        ctrl.urgent_deadline = None;
+        ctrl.shutdown = true;
+        self.cvar.notify_one();
+    }
 }
 
 struct HealthStoreInner {
@@ -738,6 +747,11 @@ impl HealthStore {
         st.ensure_fixed_present();
         st.prune_records();
         self.inner.persist_signal.notify_urgent();
+    }
+
+    /// 丢弃尚未落盘的脏标记并通知后台写入线程立即退出（避免导入清理时无效落盘）。
+    pub fn shutdown_discarding(&self) {
+        self.inner.persist_signal.discard_and_shutdown();
     }
 
     /// 绑定持久化目录，加载 `line_health.json`（损坏静默回退，时钟回拨自动钳制），并启动后台单 writer 线程。
@@ -1408,11 +1422,23 @@ pub fn bind_space(space_id: &str, dir: &Path) {
 
 /// 导入新数据源配置时清空内存中的全部空间健康表，并移除磁盘上旧配置遗留的 `line_health.json`（保留 `pin.json`）。
 pub fn reset_spaces_for_profile_import(app_data_dir: &Path) {
-    if let Ok(mut active) = ACTIVE_STORE.write() {
-        *active = Arc::new(HealthStore::new());
+    let old_active = ACTIVE_STORE
+        .write()
+        .ok()
+        .map(|mut active| std::mem::replace(&mut *active, Arc::new(HealthStore::new())));
+    let drained: Vec<Arc<HealthStore>> = SPACE_STORES
+        .write()
+        .ok()
+        .map(|mut stores| stores.drain().map(|(_, s)| s).collect())
+        .unwrap_or_default();
+    // 在释放全局锁后再丢弃脏标记并停止后台线程，避免持锁 join 和无效落盘。
+    if let Some(store) = old_active {
+        store.shutdown_discarding();
+        drop(store);
     }
-    if let Ok(mut stores) = SPACE_STORES.write() {
-        stores.clear();
+    for store in drained {
+        store.shutdown_discarding();
+        drop(store);
     }
     let spaces_root = app_data_dir.join("spaces");
     if let Ok(entries) = std::fs::read_dir(&spaces_root) {
