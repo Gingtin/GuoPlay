@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, forwardRef, useState } from "react";
-import Hls from "hls.js";
+import type HlsType from "hls.js";
 import { isLocalMedia, isPlaylistUrl, isSegmentUrl, mediaUrl, platform } from "../api";
 import { useStore } from "../store";
 import { playbackProgressStore } from "../playbackStore";
@@ -18,6 +18,14 @@ import {
 } from "../player/Media3Backend";
 
 let nextMedia3OwnerId = 0;
+
+let hlsModulePromise: Promise<typeof HlsType> | null = null;
+function loadHls(): Promise<typeof HlsType> {
+  if (!hlsModulePromise) {
+    hlsModulePromise = import("hls.js").then((m) => m.default);
+  }
+  return hlsModulePromise;
+}
 
 function syncStageElementBounds(ownerId: number, el: HTMLElement | null, active: boolean): void {
   if (!el || !active) {
@@ -90,7 +98,7 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
 
   const stageBoxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const hlsRef = useRef<HlsType | null>(null);
   const recoverCountRef = useRef(0);
   const recoverTimerRef = useRef<number | null>(null);
   const seekResumeTimerRef = useRef<number | null>(null);
@@ -378,7 +386,7 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
       const proxied = isLocalMedia(src);
       const url = proxied ? src : mediaUrl(src);
       if (!url) return;
-      const shouldUseHls = (isPlaylistUrl(url) || !isSegmentUrl(url)) && Hls.isSupported();
+      const shouldUseHls = isPlaylistUrl(url) || !isSegmentUrl(url);
       if (shouldUseHls) {
         reloadStartTimeRef.current = cur > 0 ? cur : null;
         setReloadSeq((n) => n + 1);
@@ -606,9 +614,9 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     const proxied = isLocalMedia(src);
     const url = proxied ? src : mediaUrl(src);
     if (!url) return;
+    let cancelled = false;
     const useHls = isPlaylistUrl(url) || !isSegmentUrl(url);
     const isIos = platform === "ios";
-    trace("source.load", { engine: useHls && Hls.isSupported() ? "hls.js" : "native", auto_play: autoPlay, resource: mediaResource(src) });
 
     /* 换源时先把音量/倍速套回去：hls 重新 attach 后浏览器会把它们重置成默认值 */
     const applySettings = () => {
@@ -620,132 +628,151 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
     };
     applySettings();
 
-    if (useHls && Hls.isSupported()) {
-      const hls = new Hls({
-        // 禁用从插播/内容引导 JSON 派生直连 URL 的可选功能。
-        interstitialsController: undefined,
-        contentSteeringController: undefined,
-        enableInterstitialPlayback: false,
-        // iOS WKWebView 下保留主线程加载以防 Worker 跨代理中断不稳定
-        enableWorker: !isIos,
-        // Prefer standard MSE on macOS; hls.js handles MMS-only fallback and seek recovery.
-        preferManagedMediaSource: false,
-        autoStartLoad: false,
-        lowLatencyMode: false,
-        maxBufferLength: 10,
-        maxMaxBufferLength: 18,
-        backBufferLength: 6,
-        maxBufferSize: 15 * 1024 * 1024,
-        maxBufferHole: 0.5,
-        highBufferWatchdogPeriod: 2,
-        nudgeOffset: 0.25,
-        nudgeMaxRetry: 6,
-        manifestLoadingTimeOut: 20000,
-        manifestLoadingMaxRetry: 4,
-        levelLoadingTimeOut: 20000,
-        levelLoadingMaxRetry: 4,
-        fragLoadingTimeOut: 25000,
-        fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 400,
-        startFragPrefetch: true,
-      });
-      hlsRef.current = hls;
-      observeHls(hls, trace);
-      hls.loadSource(url);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        const startPos = reloadStartTimeRef.current;
-        reloadStartTimeRef.current = null;
-        if (activity.isActive()) {
-          if (startPos !== null) hls.startLoad(startPos);
-          else hls.startLoad();
-        }
-        if (autoPlay || startPos !== null) activity.play("manifest_autoplay", true);
-      });
-      hls.on(Hls.Events.FRAG_LOADED, () => {
-        recoverCountRef.current = 0;
-      });
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
-        recoverCountRef.current = 0;
-        setReady(true);
-      });
-      hls.on(Hls.Events.ERROR, (_e, data) => {
-        // 非致命卡顿错误（常见于拖动进度条后缓冲空洞）：主动触发加载与微调跳帧
-        if (!data.fatal) {
-          if (
-            activity.isActive() && (
-              data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
-              data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR ||
-              data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT
-            )
-          ) {
-            try {
-              hls.startLoad(video.currentTime || -1);
-            } catch { /* ignore */ }
-          }
-          return;
-        }
-
-        if (!activity.isActive()) return;
-
-        // 致命错误：优先自动重连/恢复解码器，最多静默恢复 4 次；耗尽后立即停流并报错
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (recoverCountRef.current < 4) {
-            recoverCountRef.current += 1;
-            const delay = 250 * recoverCountRef.current;
-            if (recoverTimerRef.current !== null) window.clearTimeout(recoverTimerRef.current);
-            recoverTimerRef.current = window.setTimeout(() => {
-              recoverTimerRef.current = null;
-              if (!hlsRef.current || !activity.isActive()) return;
-              try {
-                hlsRef.current.startLoad(video.currentTime || -1);
-                if (!video.paused) video.play().catch(() => {});
-              } catch { /* ignore */ }
-            }, delay);
+    if (useHls) {
+      void loadHls()
+        .then((Hls) => {
+          if (cancelled) return;
+          const v = videoRef.current;
+          if (!v) return;
+          const supported = Hls.isSupported();
+          trace("source.load", { engine: supported ? "hls.js" : "native", auto_play: autoPlay, resource: mediaResource(src) });
+          applySettings();
+          if (!supported) {
+            v.src = url;
+            if (autoPlay) activity.play("native_autoplay", true);
             return;
           }
-          try { hls.stopLoad(); } catch { /* ignore */ }
-          onError?.(`${data.type}/${data.details}`);
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          if (recoverCountRef.current < 4) {
-            const runMediaRecover = () => {
-              lastMediaRecoverRef.current = Date.now();
-              recoverCountRef.current += 1;
-              if (recoverCountRef.current === 2) hls.swapAudioCodec();
-              hls.recoverMediaError();
-              video.play().catch(() => {});
-            };
-            const elapsed = Date.now() - lastMediaRecoverRef.current;
-            if (elapsed >= 5000) {
-              if (recoverTimerRef.current !== null) {
-                window.clearTimeout(recoverTimerRef.current);
-                recoverTimerRef.current = null;
-              }
-              try { runMediaRecover(); } catch { /* ignore */ }
-            } else if (recoverTimerRef.current === null) {
-              recoverTimerRef.current = window.setTimeout(() => {
-                recoverTimerRef.current = null;
-                if (!hlsRef.current || !activity.isActive()) return;
-                try { runMediaRecover(); } catch { /* ignore */ }
-              }, 5000 - elapsed);
+          const hls = new Hls({
+            // 禁用从插播/内容引导 JSON 派生直连 URL 的可选功能。
+            interstitialsController: undefined,
+            contentSteeringController: undefined,
+            enableInterstitialPlayback: false,
+            // iOS WKWebView 下保留主线程加载以防 Worker 跨代理中断不稳定
+            enableWorker: !isIos,
+            // Prefer standard MSE on macOS; hls.js handles MMS-only fallback and seek recovery.
+            preferManagedMediaSource: false,
+            autoStartLoad: false,
+            lowLatencyMode: false,
+            maxBufferLength: 10,
+            maxMaxBufferLength: 18,
+            backBufferLength: 6,
+            maxBufferSize: 15 * 1024 * 1024,
+            maxBufferHole: 0.5,
+            highBufferWatchdogPeriod: 2,
+            nudgeOffset: 0.25,
+            nudgeMaxRetry: 6,
+            manifestLoadingTimeOut: 20000,
+            manifestLoadingMaxRetry: 4,
+            levelLoadingTimeOut: 20000,
+            levelLoadingMaxRetry: 4,
+            fragLoadingTimeOut: 25000,
+            fragLoadingMaxRetry: 6,
+            fragLoadingRetryDelay: 400,
+            startFragPrefetch: true,
+          });
+          hlsRef.current = hls;
+          observeHls(hls, trace, Hls);
+          hls.loadSource(url);
+          hls.attachMedia(v);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            const startPos = reloadStartTimeRef.current;
+            reloadStartTimeRef.current = null;
+            if (activity.isActive()) {
+              if (startPos !== null) hls.startLoad(startPos);
+              else hls.startLoad();
             }
-            return;
-          }
-          try { hls.stopLoad(); } catch { /* ignore */ }
-          onError?.(`${data.type}/${data.details}`);
-        } else {
-          try { hls.stopLoad(); } catch { /* ignore */ }
-          onError?.(`${data.type}/${data.details}`);
-          hls.destroy();
-          hlsRef.current = null;
-        }
-      });
+            if (autoPlay || startPos !== null) activity.play("manifest_autoplay", true);
+          });
+          hls.on(Hls.Events.FRAG_LOADED, () => {
+            recoverCountRef.current = 0;
+          });
+          hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            recoverCountRef.current = 0;
+            setReady(true);
+          });
+          hls.on(Hls.Events.ERROR, (_e, data) => {
+            // 非致命卡顿错误（常见于拖动进度条后缓冲空洞）：主动触发加载与微调跳帧
+            if (!data.fatal) {
+              if (
+                activity.isActive() && (
+                  data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+                  data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR ||
+                  data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT
+                )
+              ) {
+                try {
+                  hls.startLoad(v.currentTime || -1);
+                } catch { /* ignore */ }
+              }
+              return;
+            }
+
+            if (!activity.isActive()) return;
+
+            // 致命错误：优先自动重连/恢复解码器，最多静默恢复 4 次；耗尽后立即停流并报错
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              if (recoverCountRef.current < 4) {
+                recoverCountRef.current += 1;
+                const delay = 250 * recoverCountRef.current;
+                if (recoverTimerRef.current !== null) window.clearTimeout(recoverTimerRef.current);
+                recoverTimerRef.current = window.setTimeout(() => {
+                  recoverTimerRef.current = null;
+                  if (!hlsRef.current || !activity.isActive()) return;
+                  try {
+                    hlsRef.current.startLoad(v.currentTime || -1);
+                    if (!v.paused) v.play().catch(() => {});
+                  } catch { /* ignore */ }
+                }, delay);
+                return;
+              }
+              try { hls.stopLoad(); } catch { /* ignore */ }
+              onError?.(`${data.type}/${data.details}`);
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              if (recoverCountRef.current < 4) {
+                const runMediaRecover = () => {
+                  lastMediaRecoverRef.current = Date.now();
+                  recoverCountRef.current += 1;
+                  if (recoverCountRef.current === 2) hls.swapAudioCodec();
+                  hls.recoverMediaError();
+                  v.play().catch(() => {});
+                };
+                const elapsed = Date.now() - lastMediaRecoverRef.current;
+                if (elapsed >= 5000) {
+                  if (recoverTimerRef.current !== null) {
+                    window.clearTimeout(recoverTimerRef.current);
+                    recoverTimerRef.current = null;
+                  }
+                  try { runMediaRecover(); } catch { /* ignore */ }
+                } else if (recoverTimerRef.current === null) {
+                  recoverTimerRef.current = window.setTimeout(() => {
+                    recoverTimerRef.current = null;
+                    if (!hlsRef.current || !activity.isActive()) return;
+                    try { runMediaRecover(); } catch { /* ignore */ }
+                  }, 5000 - elapsed);
+                }
+                return;
+              }
+              try { hls.stopLoad(); } catch { /* ignore */ }
+              onError?.(`${data.type}/${data.details}`);
+            } else {
+              try { hls.stopLoad(); } catch { /* ignore */ }
+              onError?.(`${data.type}/${data.details}`);
+              hls.destroy();
+              hlsRef.current = null;
+            }
+          });
+        })
+        .catch((err) => {
+          if (!cancelled) onError?.(err instanceof Error ? err.message : "播放器引擎加载失败");
+        });
     } else {
+      trace("source.load", { engine: "native", auto_play: autoPlay, resource: mediaResource(src) });
       video.src = url;
       if (autoPlay) activity.play("native_autoplay", true);
     }
 
     return () => {
+      cancelled = true;
       trace("source.cleanup");
       if (recoverTimerRef.current !== null) {
         window.clearTimeout(recoverTimerRef.current);
