@@ -15,6 +15,15 @@ function fmtBytes(bytes: number): string {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <>
+      <div className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</div>
+      <div className="rounded-(--r-md) bg-s1 border border-line divide-y divide-line overflow-hidden">{children}</div>
+    </>
+  );
+}
+
 /* 独立设置页：数据源 / 线路 / 空间 / 外观 / 播放 / 本地数据 / 网络诊断 / 关于 */
 export default function Settings({ onBack, wide }: { onBack: () => void; wide: boolean }) {
   const {
@@ -237,13 +246,6 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
     }
   };
 
-  const Section = ({ title, children }: { title: string; children: ReactNode }) => (
-    <>
-      <div className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</div>
-      <div className="rounded-(--r-md) bg-s1 border border-line divide-y divide-line overflow-hidden">{children}</div>
-    </>
-  );
-
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
       <div className="shrink-0 relative overflow-hidden bg-s1 border-b border-line" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
@@ -264,7 +266,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
 
       <div className="flex-1 scroll-y px-4 pt-1 pb-10">
         <div className={wide ? "max-w-[720px] mx-auto" : "max-w-2xl mx-auto"}>
-          <Section title="外观">
+          <SettingsSection title="外观">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">{theme === "light" ? <ISun size={16} /> : <IMoon size={16} />}</span>
               <div className="flex-1">
@@ -284,9 +286,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 ))}
               </div>
             </div>
-          </Section>
+          </SettingsSection>
 
-          <Section title="播放与显示">
+          <SettingsSection title="播放与显示">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IPlayF size={15} /></span>
               <div className="flex-1 min-w-0">
@@ -382,9 +384,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 })}
               </div>
             </div>
-          </Section>
+          </SettingsSection>
 
-          <Section title="本地数据">
+          <SettingsSection title="本地数据">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-amber"><IStarF size={16} /></span>
               <div className="flex-1">
@@ -423,9 +425,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
-          </Section>
+          </SettingsSection>
 
-          <Section title="空间与隐私">
+          <SettingsSection title="空间与隐私">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILockF size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -487,9 +489,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
               切换空间会清空播放信息、内容缓存与媒体缓存。收藏、观看进度、跳过规则和搜索记录不会跨空间显示。
             </div>
-          </Section>
+          </SettingsSection>
 
-          <Section title="数据源">
+          <SettingsSection title="数据源">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -521,9 +523,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
               配置仅保存在本机应用数据目录，不会写入公开仓库；导出文件可能包含站点地址或凭据，请勿分享。
             </div>
-          </Section>
+          </SettingsSection>
 
-          <Section title="网络">
+          <SettingsSection title="网络">
             <button onClick={() => setLineOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IBoltF size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -570,9 +572,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
-          </Section>
+          </SettingsSection>
 
-          <Section title="播放诊断">
+          <SettingsSection title="播放诊断">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IInfo size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -596,9 +598,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
-          </Section>
+          </SettingsSection>
 
-          <Section title="其他">
+          <SettingsSection title="其他">
             <button onClick={checkUpdate} disabled={checking} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IRefresh size={16} /></span>
               <div className="flex-1">
@@ -615,7 +617,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
-          </Section>
+          </SettingsSection>
 
           <div className="text-center text-[10px] text-dim mt-5">GuoPlay {APP_VERSION} · {platform === "android" ? "Android" : platform === "ios" ? "iOS" : platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows"} 客户端</div>
         </div>
