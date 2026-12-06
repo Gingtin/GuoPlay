@@ -27,38 +27,55 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const busy = useRef(false);
+  const reqSeqRef = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const loadMore = useCallback(async () => {
-    if (busy.current || (page >= pages && page > 0)) return;
+  const loadMore = useCallback(async (forcePage?: number) => {
+    const targetPage = forcePage ?? (page + 1);
+    if (busy.current || (forcePage === undefined && page >= pages && page > 0)) return;
+    const seq = ++reqSeqRef.current;
     busy.current = true;
     setLoading(true);
     try {
-      const next = page + 1;
-      const res = await api.posts(next, 20);
+      const res = await api.posts(targetPage, 20);
+      if (seq !== reqSeqRef.current) return;
       setItems((prev) => {
-        const seen = new Set(prev.map((x) => x.id));
-        return [...prev, ...(res?.items || []).filter((x) => !seen.has(x.id))];
+        const base = targetPage === 1 ? [] : prev;
+        const seen = new Set(base.map((x) => x.id));
+        return [...base, ...(res?.items || []).filter((x) => !seen.has(x.id))];
       });
-      setPage(next);
-      setPages(res?.pagination?.pages || next);
+      setPage(targetPage);
+      setPages(res?.pagination?.pages || targetPage);
       setErr(null);
     } catch (e) {
-      setErr((e as Error).message || "加载失败");
+      if (seq === reqSeqRef.current) {
+        setErr((e as Error).message || "加载失败");
+      }
     } finally {
-      busy.current = false;
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        busy.current = false;
+        setLoading(false);
+      }
     }
   }, [page, pages]);
 
-  useEffect(() => { void loadMore(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    reqSeqRef.current += 1;
+    busy.current = false;
+    setItems([]);
+    setPage(0);
+    setPages(1);
+    setErr(null);
+    void loadMore(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineKey]);
   useEffect(() => {
     const el = sentinel.current;
-    if (!el) return;
+    if (!el || err) return;
     const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) void loadMore(); }, { rootMargin: "600px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [loadMore]);
+  }, [loadMore, err]);
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">

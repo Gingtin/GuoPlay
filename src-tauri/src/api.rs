@@ -148,7 +148,7 @@ pub async fn space_switch(
     clear_prewarm_cache();
     state.bind_space_runtime()?;
     let next = base();
-    crate::media::clear_caches();
+    crate::media::clear_memory_caches();
     crate::net::refresh_all_clients();
     if previous_base != next {
         crate::net::emit_line_changed(&previous_base, &next, "space", had_session);

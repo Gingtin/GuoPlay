@@ -221,6 +221,10 @@ fn cover_disk_dir() -> Option<PathBuf> {
     IMG_DISK_DIR.read().ok().and_then(|g| g.clone())
 }
 
+fn cover_disk_enabled_for_current_space() -> bool {
+    !crate::space::current_space().is_some_and(|s| s.locked)
+}
+
 fn cover_cache_key_hex(url: &str) -> String {
     let digest = Sha256::digest(url.as_bytes());
     let mut out = String::with_capacity(digest.len() * 2);
@@ -529,7 +533,9 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
                 let kind = image_kind(&hit).unwrap_or("image/jpeg");
                 return Ok((kind.to_string(), hit));
             }
-            let disk_dir = cover_disk_dir();
+            let disk_dir = cover_disk_enabled_for_current_space()
+                .then(cover_disk_dir)
+                .flatten();
             let key_hex = disk_dir.as_ref().map(|_| cover_cache_key_hex(&url_owned));
             if let (Some(dir), Some(hex)) = (disk_dir.clone(), key_hex.clone()) {
                 if let Ok(Some(disk_bytes)) =
@@ -560,10 +566,10 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
             if sniffed.is_some() {
                 if let (Some(dir), Some(hex)) = (disk_dir, key_hex) {
                     let arc_disk = arc.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
+                    // 后台异步落盘，避免磁盘 I/O 或 LRU 扫描阻塞首屏封面返回。
+                    drop(tokio::task::spawn_blocking(move || {
                         disk_cover_write_atomic(&dir, &hex, &arc_disk, IMG_DISK_MAX_BYTES);
-                    })
-                    .await;
+                    }));
                 }
             }
             Ok((kind, arc))
@@ -864,6 +870,14 @@ pub fn clear_stream_caches() {
     if let Ok(mut g) = SEG_CACHE.lock() {
         g.clear();
     }
+}
+
+/// 仅清空全部内存缓存（保留非锁定空间的磁盘封面缓存，供跨空间切换使用）。
+pub fn clear_memory_caches() {
+    if let Ok(mut g) = IMG_CACHE.lock() {
+        g.clear();
+    }
+    clear_stream_caches();
 }
 
 /// 清空封面 / 播放列表 / 分片内存缓存并回收虚拟内存
@@ -2524,10 +2538,17 @@ pub(crate) mod tests {
         assert_eq!(data1.as_slice(), png_bytes.as_slice());
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
-        // 验证已原子落盘（存在 .img 且无残留 .tmp）
+        // 验证后台异步原子落盘（存在 .img 且无残留 .tmp）
         let disk_dir = cover_disk_dir().unwrap();
         let hex = cover_cache_key_hex(&cover_url);
-        assert!(disk_dir.join(format!("{hex}.img")).is_file());
+        let disk_file = disk_dir.join(format!("{hex}.img"));
+        for _ in 0..200 {
+            if disk_file.is_file() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(disk_file.is_file());
 
         // 清空 L1 内存缓存后，二次请求应直接命中 L2 磁盘且不触发网络请求
         IMG_CACHE.lock().unwrap().clear();

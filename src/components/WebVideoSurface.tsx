@@ -10,7 +10,12 @@ import type { Props, VideoHandle } from "./VideoSurface";
 let hlsModulePromise: Promise<typeof HlsType> | null = null;
 function loadHls(): Promise<typeof HlsType> {
   if (!hlsModulePromise) {
-    hlsModulePromise = import("hls.js").then((m) => m.default);
+    hlsModulePromise = import("hls.js")
+      .then((m) => m.default)
+      .catch((err) => {
+        hlsModulePromise = null;
+        throw err;
+      });
   }
   return hlsModulePromise;
 }

@@ -210,12 +210,15 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
 
   const handleShuffleDiscover = useCallback(async () => {
     if (refreshing || categoryLoading) return;
+    const reqId = ++categoryReqRef.current;
+    const startKey = loadKeyRef.current;
     setRefreshing(true);
     try {
       const chip = CATEGORY_CHIPS.find((c) => c.id === activeCategory);
       if (!chip || chip.id === "all") {
         const randomPage = Math.floor(Math.random() * 60) + 1;
         const res = await fetchFeedPage(randomPage, 12, { force: true, lineKey });
+        if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
         if (res?.items?.length) {
           setDiscoverVideos(res.items);
           setDiscoverPage(randomPage);
@@ -226,6 +229,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
       } else if (chip.type === "channel") {
         const randomPage = Math.floor(Math.random() * 8) + 1;
         const res = await fetchCategoryPage(chip.id, randomPage, 12, { force: true, lineKey });
+        if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
         if (res?.items?.length) {
           setDiscoverVideos(res.items);
           setDiscoverPage(randomPage);
@@ -237,6 +241,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         const tag = chip.tag || chip.label || "短剧";
         const randomPage = Math.floor(Math.random() * 6) + 1;
         const res = await fetchSearchPage(tag, randomPage, 12, { force: true, lineKey });
+        if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
         if (res?.items?.length) {
           setDiscoverVideos(res.items);
           setDiscoverPage(randomPage);
@@ -246,14 +251,20 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         }
       }
     } catch (e) {
-      toast((e as Error).message || "刷新失败", "info");
+      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+        toast((e as Error).message || "刷新失败", "info");
+      }
     } finally {
-      setRefreshing(false);
+      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+        setRefreshing(false);
+      }
     }
   }, [activeCategory, categoryLoading, lineKey, refreshing, toast]);
 
   const handleLoadMoreDiscover = useCallback(async () => {
     if (loadingDiscover || categoryLoading) return;
+    const reqId = categoryReqRef.current;
+    const startKey = loadKeyRef.current;
     setLoadingDiscover(true);
     try {
       const nextPage = discoverPage + 1;
@@ -270,6 +281,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         const res = await fetchSearchPage(tag, nextPage, 12, { lineKey });
         list = res?.items || [];
       }
+      if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
       if (list.length) {
         setDiscoverVideos((prev) => {
           const seen = new Set(prev.map((x) => x.id));
@@ -280,7 +292,9 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
     } catch {
       /* 静默 */
     } finally {
-      setLoadingDiscover(false);
+      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+        setLoadingDiscover(false);
+      }
     }
   }, [activeCategory, categoryLoading, discoverPage, lineKey, loadingDiscover]);
 

@@ -29,9 +29,10 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
   const mounted = useRef(false);
   const started = useRef(false);
   const pending = useRef(new Set<string>());
-  const epochRef = useRef(sourceEpoch);
-  const prevEpochRef = useRef(sourceEpoch);
-  epochRef.current = sourceEpoch;
+  const scopeKey = `${sourceEpoch}|${lineKey}`;
+  const epochRef = useRef(scopeKey);
+  const prevEpochRef = useRef(scopeKey);
+  epochRef.current = scopeKey;
 
   useEffect(() => {
     mounted.current = true;
@@ -63,23 +64,23 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
   }, []);
 
   useEffect(() => {
-    if (prevEpochRef.current === sourceEpoch) return;
-    prevEpochRef.current = sourceEpoch;
+    if (prevEpochRef.current === scopeKey) return;
+    prevEpochRef.current = scopeKey;
     started.current = false;
     pending.current.clear();
     setRows({});
     setPosts([]);
     setLoading({});
     setErrors({});
-  }, [sourceEpoch]);
+  }, [scopeKey]);
 
   useEffect(() => {
-    // 首次打开分类或数据源重新导入后才加载，避免启动时后台频道请求/封面与首页视频竞争网络。
+    // 首次打开分类、切线或数据源重新导入后才加载，避免启动时后台频道请求/封面与首页视频竞争网络。
     if (!active || !sourceConfigured || started.current) return;
     started.current = true;
     CHANNELS.forEach(c => { void loadPreview(c.cate); });
     if (restPoolAvailable) void loadPreview("posts");
-  }, [active, loadPreview, restPoolAvailable, sourceConfigured, sourceEpoch]);
+  }, [active, loadPreview, restPoolAvailable, sourceConfigured, scopeKey]);
 
   if (sourceProfileReady && !sourceConfigured) {
     return (

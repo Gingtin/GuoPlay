@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { APP_VERSION, fmt, fmtTime, platform } from "../api";
 import { fetchVideoDetail, getActiveLineKey } from "../queries";
@@ -117,6 +117,8 @@ export default function Profile({ wide }: { wide: boolean }) {
   const [filter, setFilter] = useState<FilterKind>("all");
   const [keyword, setKeyword] = useState("");
   const [detailMap, setDetailMap] = useState<Record<number, Detail>>({});
+  const detailMapRef = useRef<Record<number, Detail>>({});
+  detailMapRef.current = detailMap;
   const [loading, setLoading] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [actionItem, setActionItem] = useState<Detail | null>(null);
@@ -131,6 +133,7 @@ export default function Profile({ wide }: { wide: boolean }) {
   const idsKey = ids.join(",");
 
   useEffect(() => {
+    detailMapRef.current = {};
     setDetailMap({});
   }, [lineKey]);
 
@@ -141,12 +144,17 @@ export default function Profile({ wide }: { wide: boolean }) {
       setDetailMap({});
       return;
     }
+    const missing = ids.filter((id) => !detailMapRef.current[id]);
+    if (!missing.length) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const loadAll = async () => {
-      const BATCH_SIZE = 16;
-      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+      const BATCH_SIZE = 6;
+      for (let i = 0; i < missing.length; i += BATCH_SIZE) {
         if (!alive) return;
-        const chunk = ids.slice(i, i + BATCH_SIZE);
+        const chunk = missing.slice(i, i + BATCH_SIZE);
         const rs = await Promise.allSettled(chunk.map((id) => fetchVideoDetail(id, lineKey)));
         if (!alive) return;
         const patch: Record<number, Detail> = {};

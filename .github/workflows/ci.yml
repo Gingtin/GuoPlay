@@ -18,9 +18,10 @@ env:
   CI: "true"
 
 jobs:
-  frontend:
-    name: Frontend (typecheck + build)
-    runs-on: ubuntu-latest
+  frontend-and-e2e:
+    name: Frontend Build & Playwright Regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -33,16 +34,41 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - name: 类型检查与前端构建
+
+      - name: TypeScript & Vite Build
         run: pnpm build
 
-  rust:
-    name: Rust (clippy + unit tests)
+      - name: Install Playwright Chromium & FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pnpm exec playwright-core install --with-deps chromium
+
+      - name: Run Playback Regressions
+        run: pnpm test:playback --output test-results/playback-ci
+
+      - name: Run Space UI & API Loading Regressions
+        run: |
+          pnpm test:space-ui
+          pnpm test:api-loading
+
+      - name: Upload Regression Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-quality-artifacts
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn
+
+  rust-locked:
+    name: Rust Locked Clippy & Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装系统依赖 (Tauri 2 / WebKit2GTK-4.1)
+      - name: Install Tauri Linux Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -56,13 +82,13 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: 准备前端产物占位目录（供 tauri::generate_context! 校验）
+      - name: Prepare Dist Stub for Tauri Context
         run: |
           mkdir -p dist
           printf '<!doctype html><title>ci</title>\n' > dist/index.html
 
-      - name: Rust Clippy 门禁
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Enforce Clippy Zero Warnings (--locked)
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
-      - name: Rust 单元测试
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - name: Run Rust Unit Tests (--locked)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib

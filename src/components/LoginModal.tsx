@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, isMobile } from "../api";
 import type { User } from "../types";
 import { useStoreFields } from "../store";
@@ -6,7 +6,7 @@ import { Modal, Sheet } from "./ui";
 import { IClose, ILogin } from "../icons";
 
 export default function LoginModal() {
-  const { loginOpen, setLoginOpen, setUser, toast } = useStoreFields("loginOpen", "setLoginOpen", "setUser", "toast");
+  const { loginOpen, setLoginOpen, setUser, toast, restPoolAvailable } = useStoreFields("loginOpen", "setLoginOpen", "setUser", "toast", "restPoolAvailable");
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -14,7 +14,15 @@ export default function LoginModal() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
+  useEffect(() => {
+    if (!loginOpen) {
+      setPassword("");
+      setErr("");
+    }
+  }, [loginOpen]);
+
   const submit = async () => {
+    if (!restPoolAvailable) { setErr("当前空间不支持账号登录"); return; }
     if (!username.trim() || !password) { setErr("请输入账号与密码"); return; }
     setBusy(true);
     setErr("");

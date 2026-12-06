@@ -32,6 +32,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   const [err, setErr] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     if (active && !/Android/i.test(navigator.userAgent)) inputRef.current?.focus();
@@ -40,6 +41,9 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   useEffect(() => {
     if (!active || !submitted) return undefined;
     return pushBackHandler(() => {
+      reqSeqRef.current += 1;
+      busy.current = false;
+      setLoading(false);
       setSubmitted("");
       setItems([]);
       setErr(null);
@@ -48,12 +52,15 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   }, [active, submitted]);
 
   const run = async (keyword: string, p: number) => {
-    if (!sourceConfigured || busy.current) return;
+    if (!sourceConfigured) return;
+    if (p > 1 && busy.current) return;
     if (p > pages && p > 1) return;
+    const seq = ++reqSeqRef.current;
     busy.current = true;
     setLoading(true);
     try {
       const res = await api.search(keyword, p, 20);
+      if (seq !== reqSeqRef.current) return;
       setItems((prev) => {
         const base = p === 1 ? [] : prev;
         const seen = new Set(base.map((x) => x.id));
@@ -63,10 +70,14 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
       setPages(res?.pagination?.pages || 1);
       setErr(null);
     } catch (e) {
-      setErr((e as Error).message || "搜索失败");
+      if (seq === reqSeqRef.current) {
+        setErr((e as Error).message || "搜索失败");
+      }
     } finally {
-      busy.current = false;
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        busy.current = false;
+        setLoading(false);
+      }
     }
   };
 
@@ -107,7 +118,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
             <ISearch size={16} className="text-mut shrink-0" />
             <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索短剧、作者、题材…"
               className="flex-1 min-w-0 bg-transparent text-[13.5px] text-on placeholder-dim outline-none" />
-            {q && <button type="button" onClick={() => { setQ(""); setSubmitted(""); setItems([]); }} aria-label="清空输入" className="w-5 h-5 rounded-full bg-s3 flex items-center justify-center text-mut hover:text-on pressable"><IClose size={11} /></button>}
+            {q && <button type="button" onClick={() => { reqSeqRef.current += 1; busy.current = false; setLoading(false); setErr(null); setQ(""); setSubmitted(""); setItems([]); }} aria-label="清空输入" className="w-5 h-5 rounded-full bg-s3 flex items-center justify-center text-mut hover:text-on pressable"><IClose size={11} /></button>}
           </form>
           <button onClick={() => push({ kind: "ranks" })} aria-label="排行榜"
             className="h-10 px-3.5 rounded-full flex items-center gap-1.5 bg-s2 border border-line hover:border-primary text-[12px] font-semibold text-on pressable shrink-0 transition-colors">
