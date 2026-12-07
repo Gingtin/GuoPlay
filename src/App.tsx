@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef,
 import { useStore, useStoreFields, type FeedContext, type Page, type Tab } from "./store";
 import { api, isMobile, selfTest } from "./api";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
-import { runBack } from "./back";
+import { hasOpenOverlay, runBack } from "./back";
 import Home from "./pages/Home";
 import Feed from "./components/Feed";
 import LoginModal from "./components/LoginModal";
@@ -166,34 +166,37 @@ function StackPage({ page, onBack, wide, top, bottomInset }: {
   );
 }
 
-/* ============ 应用主体 ============ */
-function AppBody() {
-  const { platform, tab, setTab, stack, pop, loginOpen, setLoginOpen, fs, clean, activeSpaceId, sourceConfigured } = useStoreFields("platform", "tab", "setTab", "stack", "pop", "loginOpen", "setLoginOpen", "fs", "clean", "activeSpaceId", "sourceConfigured");
-  const isMobile = platform === "android" || platform === "ios";
-  const mainRef = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(!isMobile);
-  const [collapsed, setCollapsed] = useState(false);
-
+/* ============ 全局快捷键 & 宽度监听 ============ */
+function useWideContainer(ref: React.RefObject<HTMLDivElement | null>, initialWide: boolean): boolean {
+  const [wide, setWide] = useState(initialWide);
   useLayoutEffect(() => {
-    const el = mainRef.current;
+    const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(() => setWide(el.clientWidth > 640));
     ro.observe(el);
     setWide(el.clientWidth > 640);
     return () => ro.disconnect();
-  }, []);
+  }, [ref]);
+  return wide;
+}
 
-  /* 全局键盘 */
+function useGlobalShortcuts() {
+  const { stack, pop, loginOpen, setLoginOpen, setTab } = useStoreFields("stack", "pop", "loginOpen", "setLoginOpen", "setTab");
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
+      const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
         if (e.key === "Escape") t.blur();
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (loginOpen) { if (e.key === "Escape") setLoginOpen(false); return; }
-      if (e.key === "Escape") { if (stack.length) pop(); return; }
+      if (e.key === "Escape") {
+        if (runBack()) { e.preventDefault(); return; }
+        if (loginOpen) { e.preventDefault(); setLoginOpen(false); return; }
+        if (stack.length) { e.preventDefault(); pop(); }
+        return;
+      }
+      if (hasOpenOverlay() || loginOpen) return;
       if (e.key === "/") { e.preventDefault(); setTab("search"); return; }
       if (["1", "2", "3"].includes(e.key) && !e.repeat) {
         setTab((["home", "category", "profile"] as Tab[])[Number(e.key) - 1]);
@@ -202,6 +205,17 @@ function AppBody() {
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
   }, [stack.length, pop, setTab, loginOpen, setLoginOpen]);
+}
+
+/* ============ 应用主体 ============ */
+function AppBody() {
+  const { platform, tab, stack, pop, loginOpen, fs, clean, activeSpaceId, sourceConfigured } = useStoreFields("platform", "tab", "stack", "pop", "loginOpen", "fs", "clean", "activeSpaceId", "sourceConfigured");
+  const isMobile = platform === "android" || platform === "ios";
+  const mainRef = useRef<HTMLDivElement>(null);
+  const wide = useWideContainer(mainRef, !isMobile);
+  const [collapsed] = useState(false);
+
+  useGlobalShortcuts();
 
   const vis = (k: Tab) => (tab === k ? "absolute inset-0" : "absolute inset-0 invisible pointer-events-none");
   const pageActive = stack.length === 0 && !loginOpen && sourceConfigured;
@@ -249,37 +263,11 @@ function DesktopShell() {
 }
 
 function ShellInner({ collapsed, theater }: { collapsed: boolean; theater: boolean }) {
-  const { stack, pop, loginOpen, setLoginOpen, tab, setTab, platform, activeSpaceId, sourceConfigured } = useStoreFields("stack", "pop", "loginOpen", "setLoginOpen", "tab", "setTab", "platform", "activeSpaceId", "sourceConfigured");
+  const { stack, pop, loginOpen, tab, platform, activeSpaceId, sourceConfigured } = useStoreFields("stack", "pop", "loginOpen", "tab", "platform", "activeSpaceId", "sourceConfigured");
   const mainRef = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(true);
+  const wide = useWideContainer(mainRef, true);
 
-  useLayoutEffect(() => {
-    const el = mainRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setWide(el.clientWidth > 640));
-    ro.observe(el);
-    setWide(el.clientWidth > 640);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const fn = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
-        if (e.key === "Escape") t.blur();
-        return;
-      }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (loginOpen) { if (e.key === "Escape") setLoginOpen(false); return; }
-      if (e.key === "Escape") { if (stack.length) pop(); return; }
-      if (e.key === "/") { e.preventDefault(); setTab("search"); return; }
-      if (["1", "2", "3"].includes(e.key) && !e.repeat) {
-        setTab((["home", "category", "profile"] as Tab[])[Number(e.key) - 1]);
-      }
-    };
-    window.addEventListener("keydown", fn);
-    return () => window.removeEventListener("keydown", fn);
-  }, [stack.length, pop, setTab, loginOpen, setLoginOpen]);
+  useGlobalShortcuts();
 
   const vis = (k: Tab) => (tab === k ? "absolute inset-0" : "absolute inset-0 invisible pointer-events-none");
   const pageActive = stack.length === 0 && !loginOpen && sourceConfigured;

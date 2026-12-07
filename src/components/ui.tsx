@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cover } from "../api";
 import { useStore, useStoreFields } from "../store";
-import { pushBackHandler } from "../back";
+import { pushOverlayBackHandler } from "../back";
 import { ICheck, IClose, IHeartF, ISparkF, IStarF } from "../icons";
 
 function useOverlayClose(open: boolean, onClose: () => void) {
@@ -10,21 +10,10 @@ function useOverlayClose(open: boolean, onClose: () => void) {
   onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return undefined;
-    const unreg = pushBackHandler(() => {
+    return pushOverlayBackHandler(() => {
       onCloseRef.current();
       return true;
     });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      unreg();
-      window.removeEventListener("keydown", onKey);
-    };
   }, [open]);
 }
 
@@ -264,21 +253,7 @@ export function DockPanel({ open, onClose, children, width = 372 }: {
 
 /* ——— 图片放大预览 Lightbox（供正文与吃瓜详情复用） ——— */
 export function ImageLightbox({ src, alt = "", onClose }: { src: string | null; alt?: string; onClose: () => void }) {
-  useEffect(() => {
-    if (!src) return undefined;
-    const unregBack = pushBackHandler(() => {
-      onClose();
-      return true;
-    });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      unregBack();
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [src, onClose]);
+  useOverlayClose(Boolean(src), onClose);
 
   if (!src) return null;
   const node = (
