@@ -161,8 +161,8 @@ export function releaseMedia3Session(ownerId: number): void {
   if (activeOwnerId !== ownerId) return;
   activeOwnerId = 0;
   lastBoundsKey = "";
-  setPipActive(false);
-  syncRootClasses(false, false);
+  // Do not overwrite pipActiveState here: PiP state is driven by native "pip" callbacks.
+  syncRootClasses(false, pipActiveState);
   try {
     getMedia3Bridge()?.release();
   } catch {

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type HlsType from "hls.js";
 import { useStore } from "../store";
 import { playbackProgressStore } from "../playbackStore";
@@ -8,11 +8,13 @@ import {
   acquireMedia3Session,
   enterMedia3Pip,
   getMedia3Bridge,
+  isMedia3PipActive,
   isMedia3SessionOwner,
   releaseMedia3Session,
   resolveMedia3Url,
   subscribeMedia3Events,
   syncMedia3Bounds,
+  useMedia3Pip,
 } from "../player/Media3Backend";
 import type { Props, VideoHandle } from "./VideoSurface";
 
@@ -87,6 +89,18 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
 
   const activeRef = useRef(active);
   activeRef.current = active;
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  const pipActive = useMedia3Pip();
+  const sessionActive = active || pipActive;
+  const reloadingRef = useRef(false);
+  const loadedKeyRef = useRef<string | null>(null);
   const media3TimeRef = useRef(0);
   const media3DurationRef = useRef(0);
   const media3LastReportedDurRef = useRef(0);
@@ -126,6 +140,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
   };
 
   useEffect(() => {
+    setReady(false);
     media3TimeRef.current = 0;
     media3DurationRef.current = 0;
     media3LastReportedDurRef.current = 0;
@@ -215,6 +230,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     },
     capabilities: () => getPlaybackCapabilities(),
     reload: () => {
+      reloadingRef.current = true;
       media3ResumePosRef.current = media3TimeRef.current > 0 ? media3TimeRef.current : 0;
       media3WantedRef.current = true;
       setReady(false);
@@ -222,31 +238,24 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     },
   }));
 
+  const releaseSession = useCallback(() => {
+    loadedKeyRef.current = null;
+    releaseMedia3Session(ownerIdRef.current);
+  }, []);
+
+  useEffect(() => () => {
+    releaseSession();
+  }, [releaseSession]);
+
   useEffect(() => {
-    if (!active || !src) return undefined;
-    const url = resolveMedia3Url(src);
-    if (!url) return undefined;
+    if (!sessionActive) return undefined;
     const ownerId = ownerIdRef.current;
     const bridge = acquireMedia3Session(ownerId);
     if (!bridge) return undefined;
 
-    setReady(false);
-    media3ReadyRef.current = false;
-    media3PlayingReportedRef.current = false;
-    media3EndedRef.current = false;
-    nearEndFiredRef.current = false;
-    lastSizeRef.current = { w: 0, h: 0 };
-    media3LastReportedDurRef.current = 0;
-    if (media3ResumePosRef.current > 0.5) {
-      media3PendingSeekRef.current = media3ResumePosRef.current;
-      media3ResumePosRef.current = 0;
-    }
-
-    trace("source.load", { engine: "android-media3", auto_play: media3WantedRef.current, resource: mediaResource(src) });
-
     let burstRaf = 0;
     let burstUntil = 0;
-    const syncNow = () => syncStageElementBounds(ownerId, stageBoxRef.current, activeRef.current);
+    const syncNow = () => syncStageElementBounds(ownerId, stageBoxRef.current, activeRef.current || isMedia3PipActive());
     const runBurst = (durationMs = 450) => {
       burstUntil = Math.max(burstUntil, performance.now() + durationMs);
       if (burstRaf) return;
@@ -372,9 +381,6 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       }
     });
 
-    bridge.setFit(fit);
-    bridge.load(url, media3WantedRef.current, muted, volume > 0 ? volume : 0.7, rate);
-
     syncNow();
     runBurst(500);
 
@@ -384,16 +390,24 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       ro.observe(document.documentElement);
     }
     const onLayoutShift = () => runBurst(320);
+    const onVisibilityChange = () => {
+      if (document.hidden && !isMedia3PipActive() && isMedia3SessionOwner(ownerId)) {
+        if (!media3PausedRef.current) {
+          media3WantedRef.current = false;
+          media3PausedRef.current = true;
+          getMedia3Bridge()?.pause();
+          trace("app.visibility_hidden", { backend: "android-media3", pip: false });
+        }
+      }
+    };
     window.addEventListener("resize", onLayoutShift);
     window.addEventListener("orientationchange", onLayoutShift);
     window.addEventListener("scroll", syncNow, { capture: true, passive: true });
     window.addEventListener("animationend", syncNow, { capture: true });
     window.addEventListener("transitionend", syncNow, { capture: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      trace("source.cleanup", { backend: "android-media3" });
-      media3ResumePosRef.current = media3TimeRef.current;
-      media3WantedRef.current = !media3PausedRef.current;
       if (burstRaf) window.cancelAnimationFrame(burstRaf);
       ro?.disconnect();
       window.removeEventListener("resize", onLayoutShift);
@@ -401,8 +415,69 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       window.removeEventListener("scroll", syncNow, { capture: true });
       window.removeEventListener("animationend", syncNow, { capture: true });
       window.removeEventListener("transitionend", syncNow, { capture: true });
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       unsub();
-      releaseMedia3Session(ownerId);
+      if (!activeRef.current && !isMedia3PipActive()) {
+        media3ResumePosRef.current = media3TimeRef.current;
+        media3WantedRef.current = !media3PausedRef.current;
+        releaseSession();
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionActive, releaseSession]);
+
+  useEffect(() => {
+    if (!active || !src) {
+      if (reloadingRef.current) reloadingRef.current = false;
+      return undefined;
+    }
+    const url = resolveMedia3Url(src);
+    if (!url) {
+      reloadingRef.current = false;
+      return undefined;
+    }
+    const ownerId = ownerIdRef.current;
+    const bridge = acquireMedia3Session(ownerId);
+    if (!bridge) {
+      reloadingRef.current = false;
+      return undefined;
+    }
+
+    const isReload = reloadingRef.current;
+    reloadingRef.current = false;
+    const loadKey = `${url}|${reloadSeq}|${mediaBase}`;
+    if (!isReload && loadedKeyRef.current === loadKey) {
+      return undefined;
+    }
+    loadedKeyRef.current = loadKey;
+
+    if (isReload) {
+      media3WantedRef.current = true;
+    }
+    const hiddenNonPip = typeof document !== "undefined" && document.hidden && !isMedia3PipActive();
+    const shouldAutoPlay = media3WantedRef.current && !hiddenNonPip;
+    if (hiddenNonPip) {
+      media3PausedRef.current = true;
+    }
+
+    setReady(false);
+    media3ReadyRef.current = false;
+    media3PlayingReportedRef.current = false;
+    media3EndedRef.current = false;
+    nearEndFiredRef.current = false;
+    lastSizeRef.current = { w: 0, h: 0 };
+    media3LastReportedDurRef.current = 0;
+    if (media3ResumePosRef.current > 0.5) {
+      media3PendingSeekRef.current = media3ResumePosRef.current;
+      media3ResumePosRef.current = 0;
+    }
+
+    trace("source.load", { engine: "android-media3", auto_play: shouldAutoPlay, resource: mediaResource(src) });
+    bridge.setFit(fitRef.current);
+    bridge.load(url, shouldAutoPlay, mutedRef.current, volumeRef.current > 0 ? volumeRef.current : 0.7, rateRef.current);
+
+    return () => {
+      trace("source.cleanup", { backend: "android-media3" });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, reloadSeq, mediaBase, active]);

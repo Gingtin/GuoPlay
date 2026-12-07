@@ -1046,7 +1046,7 @@ export default function Feed({
       className={`${stageAspectClass} player-root ${isDesktop ? "player-surface" : ""} ${controlsLocked ? "is-locked" : ""} ${theater ? "is-theater" : ""} ${isDesktop && idle ? "is-idle" : ""}`}
     >
       <div className="absolute inset-0" inert={controlsLocked}>
-        {playUrl ? (
+        {playUrl || (capabilities.backend === "android-media3" && hasVideo) ? (
           <div
             className="absolute inset-0 overflow-hidden"
             style={{ touchAction: fs || zoom.scale > 1.05 ? "none" : "pan-y" }}
@@ -1061,7 +1061,6 @@ export default function Feed({
             onLostPointerCapture={(e) => onUp(e, true)}
           >
             <VideoSurface
-              key={playKey}
               ref={videoRef}
               src={playUrl}
               poster={fs ? undefined : posterUrl}
