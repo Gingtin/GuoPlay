@@ -270,6 +270,62 @@ async function lifecyclePlayerCheck(page, legacy) {
     return { inactive_paused: state.paused, inactive_fragment_loading: false, manual_pause_preserved: true, native_pause_preserved: true };
   } finally { clearTimeout(holdDeadline); release(); await page.unroute("**/hls?*"); }
 }
+async function visibilityAndPipCheck(page) {
+  let release = () => {}, held, holdDeadline;
+  const gate = new Promise(done => { release = done; });
+  const manifestHeld = new Promise(done => { held = done; });
+  await page.route("**/hls?*", async route => {
+    const response = await route.fetch(); held(); await gate;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.goto(`${report.ui}/tests/player-seek.html?diagnostics=1&proxy=${encodeURIComponent(report.media)}`);
+    await page.waitForFunction(() => window.playerSeekFixture && document.querySelector("video"));
+    await Promise.race([manifestHeld, new Promise((_, reject) => { holdDeadline = setTimeout(() => reject(new Error("Visibility manifest interception timed out")), 15000); })]);
+    clearTimeout(holdDeadline);
+    await page.evaluate(async () => {
+      await window.playerSeekFixture.setLogging(true);
+      window.__fakeHidden = true;
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => Boolean(window.__fakeHidden) });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    release();
+    await page.waitForFunction(() => window.playerSeekFixture.engineState().levels > 0);
+    await page.waitForTimeout(350);
+    const hiddenState = await page.locator("video").evaluate(v => ({ paused: v.paused, time: v.currentTime }));
+    const hiddenLogs = await getLogs(page);
+    assert(hiddenState.paused, `Hidden tab must block manifest autoplay (${JSON.stringify(hiddenState)})`);
+    assert.equal(await page.evaluate(() => window.playerSeekFixture.engineState().loading), false, "Hidden tab must not start fragment loading");
+    assert(hiddenLogs.some(e => e.event === "play.blocked" && e.data.hidden === true), "Hidden autoplay block must trace hidden:true");
+    assert(!hiddenLogs.some(e => e.event === "play.request"), "Hidden tab must not call video.play()");
+
+    // Becoming visible again must resume wanted autoplay, and active PiP must survive hiding.
+    await page.evaluate(() => {
+      window.__fakeHidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(() => {
+      const v = document.querySelector("video");
+      return v && !v.paused && v.currentTime > 0.5;
+    });
+    await page.evaluate(() => {
+      const v = document.querySelector("video");
+      window.__fakePip = v;
+      Object.defineProperty(document, "pictureInPictureElement", { configurable: true, get: () => window.__fakePip || null });
+      window.__fakeHidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(350);
+    assert(await page.locator("video").evaluate(v => !v.paused), "Active PiP must keep playing when tab becomes hidden");
+    assert.equal(await page.evaluate(() => window.playerSeekFixture.engineState().loading), true, "Active PiP must keep fragment loading when hidden");
+    await page.evaluate(() => {
+      window.__fakePip = null;
+      window.__fakeHidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    return { hidden_autoplay_blocked: true, foreground_resumed: true, pip_preserved_when_hidden: true };
+  } finally { clearTimeout(holdDeadline); release(); await page.unroute("**/hls?*"); }
+}
 async function lifecycleCheck(page) {
   const feed = await lifecyclePlayerCheck(page, false);
   const legacy = await lifecyclePlayerCheck(page, true);
@@ -279,7 +335,8 @@ async function lifecycleCheck(page) {
   await page.waitForTimeout(350);
   assert(await page.locator("video").evaluate(v => v.paused), "Late-mounted inactive player must not autoplay");
   assert.equal(await page.evaluate(() => window.playerSeekFixture.engineState().loading), false);
-  return { feed, legacy, late_mount_paused: true };
+  const visibilityPip = await visibilityAndPipCheck(page);
+  return { feed, legacy, late_mount_paused: true, visibility_pip: visibilityPip };
 }
 
 try {

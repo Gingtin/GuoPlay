@@ -1,6 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import type Hls from "hls.js";
 
+/** Whether the given video element is currently the active Picture-in-Picture element. */
+export function isInActivePip(video?: HTMLVideoElement | null): boolean {
+  return Boolean(video && typeof document !== "undefined" && document.pictureInPictureElement === video);
+}
+
+function isHiddenWithoutPip(video?: HTMLVideoElement | null): boolean {
+  return typeof document !== "undefined" && document.hidden && !isInActivePip(video);
+}
+
 /** Keep asynchronous autoplay and error recovery subject to the latest page activity. */
 export function usePlaybackActivity(
   videoRef: RefObject<HTMLVideoElement | null>, hlsRef: RefObject<Hls | null>,
@@ -15,8 +24,18 @@ export function usePlaybackActivity(
   const play = useCallback((source: string, automatic = false) => {
     const v = videoRef.current;
     if (!v) return;
-    if (!mounted.current || !latest.current.active || (automatic && !wanted.current)) {
-      latest.current.trace("play.blocked", { source, inactive: !latest.current.active, play_wanted: wanted.current });
+    const hidden = isHiddenWithoutPip(v);
+    if (!mounted.current || !latest.current.active || hidden || (automatic && !wanted.current)) {
+      // Preserve explicit user intent when blocked only by background visibility so returning to foreground can resume.
+      if (!automatic && mounted.current && latest.current.active && hidden) {
+        wanted.current = true;
+      }
+      latest.current.trace("play.blocked", {
+        source,
+        inactive: !latest.current.active,
+        hidden,
+        play_wanted: wanted.current,
+      });
       return;
     }
     wanted.current = true;
@@ -24,8 +43,8 @@ export function usePlaybackActivity(
     if (hls?.levels.length && !hls.loadingEnabled) hls.startLoad(v.currentTime);
     latest.current.trace("play.request", { source });
     v.play().then(() => {
-      // The page may have changed while play() was pending.
-      if (!mounted.current || !latest.current.active) v.pause();
+      // The page may have changed or become hidden while play() was pending.
+      if (!mounted.current || !latest.current.active || isHiddenWithoutPip(v)) v.pause();
     }).catch(e => latest.current.trace("play.rejected", { source, error_name: e?.name }));
   }, []);
   const playRef = useRef(play);
@@ -49,8 +68,10 @@ export function usePlaybackActivity(
       if (hls?.levels.length) hls.stopLoad();
       latest.current.trace("page.suspended", { play_wanted: wanted.current });
     } else if (!previous.current) {
-      if (hls?.levels.length && !hls.loadingEnabled) hls.startLoad(v.currentTime);
-      if (wanted.current && (hls?.levels.length || v.readyState > 0)) play("page_active", true);
+      if (!isHiddenWithoutPip(v)) {
+        if (hls?.levels.length && !hls.loadingEnabled) hls.startLoad(v.currentTime);
+        if (wanted.current && (hls?.levels.length || v.readyState > 0)) play("page_active", true);
+      }
     }
     previous.current = active;
   }, [active, play]);
@@ -59,8 +80,13 @@ export function usePlaybackActivity(
     const v = videoRef.current;
     if (!v) return;
     const guard = () => {
-      if (latest.current.active) return;
-      latest.current.trace("play.blocked", { source: "media_event", inactive: true });
+      const hidden = isHiddenWithoutPip(v);
+      if (latest.current.active && !hidden) return;
+      latest.current.trace("play.blocked", {
+        source: "media_event",
+        inactive: !latest.current.active,
+        hidden,
+      });
       v.pause();
       if (hlsRef.current?.levels.length) hlsRef.current.stopLoad();
     };
@@ -71,24 +97,31 @@ export function usePlaybackActivity(
       const vid = videoRef.current;
       const hls = hlsRef.current;
       if (document.hidden) {
-        if (vid && !vid.paused) {
-          wanted.current = true;
-          vid.pause();
+        const inPip = isInActivePip(vid);
+        if (!inPip) {
+          if (vid && !vid.paused) {
+            wanted.current = true;
+            vid.pause();
+          }
+          if (hls?.levels.length) {
+            try { hls.stopLoad(); } catch { /* ignore */ }
+          }
         }
-        if (hls?.levels.length) {
-          try { hls.stopLoad(); } catch { /* ignore */ }
-        }
-        latest.current.trace("app.visibility_hidden");
+        latest.current.trace("app.visibility_hidden", { pip: inPip });
       } else {
+        const inPip = isInActivePip(vid);
+        if (inPip && vid && vid.readyState >= 2) {
+          wanted.current = !vid.paused;
+        }
         if (mounted.current && latest.current.active) {
           if (hls?.levels.length && !hls.loadingEnabled) {
             try { hls.startLoad(vid?.currentTime || -1); } catch { /* ignore */ }
           }
-          if (wanted.current && vid) {
+          if (wanted.current && vid && vid.paused) {
             playRef.current("visibility_visible", true);
           }
         }
-        latest.current.trace("app.visibility_visible");
+        latest.current.trace("app.visibility_visible", { pip: inPip });
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);

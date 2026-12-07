@@ -3,7 +3,7 @@ import type HlsType from "hls.js";
 import { isLocalMedia, isPlaylistUrl, isSegmentUrl, mediaUrl, platform } from "../api";
 import { useStore } from "../store";
 import { mediaResource, observeHls, usePlayerDiagnostics } from "../playbackDiagnostics";
-import { usePlaybackActivity } from "../usePlaybackActivity";
+import { isInActivePip, usePlaybackActivity } from "../usePlaybackActivity";
 import { getPlaybackCapabilities } from "../player/types";
 import type { Props, VideoHandle } from "./VideoSurface";
 
@@ -302,7 +302,8 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             const startPos = reloadStartTimeRef.current;
             reloadStartTimeRef.current = null;
-            if (activity.isActive()) {
+            const hiddenBlocked = typeof document !== "undefined" && document.hidden && !isInActivePip(v);
+            if (activity.isActive() && !hiddenBlocked) {
               if (startPos !== null) hls.startLoad(startPos);
               else hls.startLoad();
             }
@@ -318,7 +319,8 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
           hls.on(Hls.Events.ERROR, (_e, data) => {
             if (!data.fatal) {
               if (
-                activity.isActive() && (
+                activity.isActive() &&
+                !(typeof document !== "undefined" && document.hidden && !isInActivePip(v)) && (
                   data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
                   data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR ||
                   data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT
@@ -341,9 +343,10 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
                 recoverTimerRef.current = window.setTimeout(() => {
                   recoverTimerRef.current = null;
                   if (!hlsRef.current || !activity.isActive()) return;
+                  if (typeof document !== "undefined" && document.hidden && !isInActivePip(v)) return;
                   try {
                     hlsRef.current.startLoad(v.currentTime || -1);
-                    if (!v.paused) v.play().catch(() => {});
+                    if (!v.paused) activity.play("network_recover", true);
                   } catch { /* ignore */ }
                 }, delay);
                 return;
@@ -357,7 +360,9 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
                   recoverCountRef.current += 1;
                   if (recoverCountRef.current === 2) hls.swapAudioCodec();
                   hls.recoverMediaError();
-                  v.play().catch(() => {});
+                  if (activity.isActive() && (!document.hidden || isInActivePip(v))) {
+                    activity.play("media_recover", true);
+                  }
                 };
                 const elapsed = Date.now() - lastMediaRecoverRef.current;
                 if (elapsed >= 5000) {
