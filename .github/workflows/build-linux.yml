@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
   workflow_call:
 
+permissions:
+  contents: read
+
 env:
   CI: "true"
 
@@ -14,7 +17,7 @@ jobs:
     name: Linux (deb + appimage)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: 安装系统依赖 (Tauri 2 / WebKit2GTK-4.1)
         run: |
@@ -25,15 +28,15 @@ jobs:
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
 
@@ -41,17 +44,26 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 构建 (deb + appimage)
-        run: pnpm tauri build --bundles deb appimage
+        run: pnpm tauri build --bundles deb appimage -- --locked
 
       - name: 收集产物
+        shell: bash
         run: |
+          set -euo pipefail
+          shopt -s nullglob
           mkdir -p artifacts
-          cp src-tauri/target/release/bundle/deb/*.deb artifacts/ 2>/dev/null || true
-          cp src-tauri/target/release/bundle/appimage/*.AppImage artifacts/ 2>/dev/null || true
+          debs=(src-tauri/target/release/bundle/deb/*.deb)
+          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if [ "${#debs[@]}" -eq 0 ] || [ "${#appimages[@]}" -eq 0 ]; then
+            echo "::error::缺少 Linux 产物 (deb=${#debs[@]}, AppImage=${#appimages[@]})" >&2
+            exit 1
+          fi
+          cp "${debs[@]}" artifacts/
+          cp "${appimages[@]}" artifacts/
           ls -la artifacts
 
       - name: 上传产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: GuoPlay-linux
           path: artifacts/*

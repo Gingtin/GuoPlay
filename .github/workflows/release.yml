@@ -8,7 +8,10 @@ on:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   CI: "true"
@@ -19,7 +22,7 @@ jobs:
     name: Verify (build + clippy + test)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: 安装系统依赖 (Tauri 2 / WebKit2GTK-4.1)
         run: |
@@ -28,10 +31,10 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev \
             build-essential pkg-config libssl-dev
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -48,10 +51,10 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
 
@@ -59,9 +62,9 @@ jobs:
       - name: 前端类型检查与构建
         run: pnpm build
       - name: Rust Clippy 门禁
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Rust 单元测试
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 
   # ================= Windows：NSIS 安装包 + 便携包 =================
   windows:
@@ -69,7 +72,7 @@ jobs:
     needs: [verify]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: 版本号对齐 tag
         id: ver
@@ -83,27 +86,29 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           node -e "const fs=require('fs');for(const p of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(p));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')}" "$V"
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
 
       - run: pnpm install --frozen-lockfile
 
       - name: 构建（NSIS 安装包）
-        run: pnpm tauri build --bundles nsis
+        run: pnpm tauri build --bundles nsis -- --locked
 
       - name: 收集产物（安装包 + 便携包）
         shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
+          $v = $env:VERSION
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" artifacts/
           $bin = "src-tauri/target/release/guoplay-client.exe"
@@ -115,7 +120,7 @@ jobs:
           Remove-Item "artifacts/GuoPlay.exe"
           Get-ChildItem artifacts | Select-Object Name, Length
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
           path: artifacts/*
@@ -127,7 +132,7 @@ jobs:
     needs: [verify]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: 版本号对齐 tag
         id: ver
@@ -141,15 +146,15 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           node -e "const fs=require('fs');for(const p of ['src-tauri/tauri.conf.json','package.json']){const j=JSON.parse(fs.readFileSync(p));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')}" "$V"
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
@@ -166,10 +171,10 @@ jobs:
           echo "NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
           ls "$SDK/ndk"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
           key: android
@@ -216,6 +221,15 @@ jobs:
           EXPECTED_SHA256: ${{ vars.GUOPLAY_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          if [ -z "${EXPECTED_SHA256:-}" ]; then
+            echo "Missing EXPECTED_SHA256" >&2
+            exit 1
+          fi
+          expected_sha="$(echo "$EXPECTED_SHA256" | tr -d ':\r\n ' | tr 'A-F' 'a-f')"
+          if [ -z "$expected_sha" ]; then
+            echo "Missing EXPECTED_SHA256" >&2
+            exit 1
+          fi
           BT="$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)"
           APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$BT/apksigner"
           mkdir -p artifacts
@@ -237,13 +251,10 @@ jobs:
               echo "::error::安全拦截：$out 仍为 Android Debug 签名！"
               exit 1
             fi
-            if [ -n "${EXPECTED_SHA256:-}" ]; then
-              actual_sha="$(echo "$certs" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | head -1 | tr 'A-F' 'a-f')"
-              expected_sha="$(echo "$EXPECTED_SHA256" | tr -d ':\r\n ' | tr 'A-F' 'a-f')"
-              if [ "$actual_sha" != "$expected_sha" ]; then
-                echo "::error::证书 SHA-256 指纹不匹配！预期=$expected_sha 实际=$actual_sha"
-                exit 1
-              fi
+            actual_sha="$(echo "$certs" | sed -n 's/.*SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | head -1 | tr 'A-F' 'a-f')"
+            if [ -z "$actual_sha" ] || [ "$actual_sha" != "$expected_sha" ]; then
+              echo "::error::证书 SHA-256 指纹不匹配！预期=$expected_sha 实际=$actual_sha"
+              exit 1
             fi
             found=$((found+1))
           done < <(find src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk' | sort)
@@ -258,7 +269,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/guoplay-release.keystore"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: android
           path: artifacts/*
@@ -275,6 +286,7 @@ jobs:
     name: iOS (unsigned IPA)
     needs: [verify]
     uses: ./.github/workflows/build-ios.yml
+    secrets: inherit
 
   # ================= Linux：deb + AppImage =================
   linux:
@@ -291,7 +303,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
           merge-multiple: true
@@ -328,7 +340,14 @@ jobs:
           check_count "Linux AppImage" 1 "${linux_appimage[@]}"
           check_count "iOS" 1 "${ios[@]}"
 
-      - uses: softprops/action-gh-release@v2
+      - name: 生成校验和清单 (SHA256SUMS.txt)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd artifacts && sha256sum -- * | sort -k2 > SHA256SUMS.txt)
+          cat artifacts/SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
           name: GuoPlay ${{ github.ref_name }}
