@@ -34,6 +34,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -593,17 +594,23 @@ class Media3PlayerController(
       if (Looper.myLooper() == Looper.getMainLooper()) {
         return enterPipOnUi()
       }
-      var result = false
+      val result = AtomicBoolean(false)
       val latch = CountDownLatch(1)
-      mainHandler.post {
+      val posted = mainHandler.post {
         try {
-          result = enterPipOnUi()
+          result.set(enterPipOnUi())
         } finally {
           latch.countDown()
         }
       }
-      latch.await(500, TimeUnit.MILLISECONDS)
-      return result
+      if (!posted) return false
+      return try {
+        latch.await(PIP_ENTER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        result.get()
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+      }
     }
 
     @JavascriptInterface
@@ -616,6 +623,7 @@ class Media3PlayerController(
 
   private companion object {
     const val TIME_POLL_INTERVAL_MS = 250L
+    const val PIP_ENTER_TIMEOUT_MS = 150L
     const val MIN_PIP_RATIO = 0.42f
     const val MAX_PIP_RATIO = 2.38f
   }

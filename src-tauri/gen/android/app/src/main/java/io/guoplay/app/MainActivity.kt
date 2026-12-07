@@ -29,7 +29,6 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   private var currentWebView: WebView? = null
-  private var lastTrustedUrl: String? = null
   private var hasInsets = false
   private var lastTopDp = 0
   private var lastBottomDp = 0
@@ -280,16 +279,10 @@ class MainActivity : TauriActivity() {
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
           delegate.onPageStarted(view, url, favicon)
-          if (isTrustedAppOrigin(url)) {
-            lastTrustedUrl = url
-          }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
           delegate.onPageFinished(view, url)
-          if (isTrustedAppOrigin(url)) {
-            lastTrustedUrl = url
-          }
           syncInsetsToWeb()
           requestAllInsets()
         }
@@ -314,16 +307,13 @@ class MainActivity : TauriActivity() {
           if (delegate.onRenderProcessGone(view, detail)) {
             return true
           }
-          Log.e("GuoPlay", "WebView render process gone (didCrash=${detail.didCrash()}), recovering")
+          Log.e(
+            "GuoPlay",
+            "WebView render process gone (didCrash=${detail.didCrash()}, priority=${detail.rendererPriorityAtExit()}), recreating activity",
+          )
           safeTrimMediaCache()
-          val targetUrl = view.url?.takeIf { isTrustedAppOrigin(it) }
-            ?: lastTrustedUrl
-            ?: "https://tauri.localhost/"
-          view.post {
-            try {
-              view.stopLoading()
-              view.loadUrl(targetUrl)
-            } catch (_: RuntimeException) {
+          runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
               recreate()
             }
           }
