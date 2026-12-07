@@ -75,12 +75,37 @@ function abs(raw: string, strict = strictSecurity): string {
   } catch { return ""; }
 }
 
-/** 把正文里的图片换成走本地代理（带 Referer / 解密能力） */
+const HTML_CONTENT_RE = /<(p|div|br|img|h[1-6]|ul|ol|li|blockquote|span|strong|em|a|table|figure|pre|code|hr)\b/i;
+const ANY_HTML_TAG_RE = /<[a-z][\s\S]*>/i;
+
+/** 判断文本是否包含应按富文本正文渲染的 HTML 标签 */
+export function isHtml(s: string, strict = strictSecurity): boolean {
+  if (!s) return false;
+  return HTML_CONTENT_RE.test(s) || (!strict && ANY_HTML_TAG_RE.test(s));
+}
+
+function unwrapProxyUrl(raw: string, prefixes: string[]): string {
+  const trimmed = raw.trim();
+  for (const prefix of prefixes) {
+    if (prefix && trimmed.startsWith(prefix)) {
+      try {
+        return decodeURIComponent(trimmed.slice(prefix.length));
+      } catch {
+        return "";
+      }
+    }
+  }
+  return trimmed;
+}
+
+/** 把正文里的图片与媒体资源换成走本地代理（带 Referer / 解密能力） */
 function proxyImages(html: string, strict = strictSecurity): string {
   if (!html) return "";
   const doc = new DOMParser().parseFromString(html, "text/html");
   const mediaBase = getMediaBase();
   const imgPrefix = mediaBase ? `${mediaBase}/img?u=` : "";
+  const hlsPrefix = mediaBase ? `${mediaBase}/hls?u=` : "";
+  const segPrefix = mediaBase ? `${mediaBase}/seg?u=` : "";
   doc.querySelectorAll("img").forEach((img) => {
     // 懒加载图：真实地址常在 data-* 上，src 只是占位
     const candidate =
@@ -89,10 +114,7 @@ function proxyImages(html: string, strict = strictSecurity): string {
       img.getAttribute("data-lazy-src") ||
       img.getAttribute("src") ||
       "";
-    let raw = candidate.trim();
-    if (imgPrefix && raw.startsWith(imgPrefix)) {
-      try { raw = decodeURIComponent(raw.slice(imgPrefix.length)); } catch { raw = ""; }
-    }
+    const raw = unwrapProxyUrl(candidate, [imgPrefix]);
     const src = abs(raw, strict);
     if (!src || !imgPrefix) {
       img.remove();
@@ -106,6 +128,37 @@ function proxyImages(html: string, strict = strictSecurity): string {
     img.removeAttribute("loading");
     img.setAttribute("loading", "lazy");
   });
+  doc.querySelectorAll("video, audio, source").forEach((el) => {
+    if (el.hasAttribute("poster")) {
+      const rawPoster = unwrapProxyUrl(el.getAttribute("poster") || "", [imgPrefix]);
+      const safePoster = abs(rawPoster, strict);
+      if (safePoster && imgPrefix) {
+        el.setAttribute("poster", `${imgPrefix}${encodeURIComponent(safePoster)}`);
+      } else {
+        el.removeAttribute("poster");
+      }
+    }
+    const candidate = el.getAttribute("src") || el.getAttribute("data-src") || "";
+    el.removeAttribute("srcset");
+    el.removeAttribute("data-src");
+    el.removeAttribute("data-original");
+    el.removeAttribute("data-lazy-src");
+    if (!candidate.trim()) {
+      if (el.tagName.toLowerCase() === "source") el.remove();
+      else el.removeAttribute("src");
+      return;
+    }
+    const rawMedia = unwrapProxyUrl(candidate, [hlsPrefix, segPrefix]);
+    const safeMedia = abs(rawMedia, strict);
+    if (safeMedia && mediaBase) {
+      const prefix = /\.m3u8(?:$|[?#])/i.test(safeMedia) ? hlsPrefix : segPrefix;
+      el.setAttribute("src", `${prefix}${encodeURIComponent(safeMedia)}`);
+    } else if (el.tagName.toLowerCase() === "source") {
+      el.remove();
+    } else {
+      el.removeAttribute("src");
+    }
+  });
   // 正文链接补全，避免点开指向本地
   doc.querySelectorAll("a[href]").forEach((a) => {
     const href = (a.getAttribute("href") || "").trim();
@@ -118,6 +171,9 @@ function proxyImages(html: string, strict = strictSecurity): string {
   });
   return doc.body.innerHTML;
 }
+
+const COMPAT_FORBID_TAGS = ["form", "area", "input", "button"];
+const COMPAT_FORBID_ATTR = ["style"];
 
 const STRICT_TAGS = [
   "p", "div", "span", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -142,12 +198,16 @@ export function sanitizeHtml(html: string): string {
     const pre = DOMPurify.sanitize(html, {
       USE_PROFILES: { html: true },
       ADD_ATTR: ["data-src", "data-original", "data-lazy-src"],
+      FORBID_TAGS: COMPAT_FORBID_TAGS,
+      FORBID_ATTR: COMPAT_FORBID_ATTR,
       ALLOWED_URI_REGEXP: SAFE_FINAL_URI,
     });
     const rewritten = proxyImages(pre, false);
     return DOMPurify.sanitize(rewritten, {
       USE_PROFILES: { html: true },
       ADD_ATTR: ["target", "rel", "loading"],
+      FORBID_TAGS: COMPAT_FORBID_TAGS,
+      FORBID_ATTR: COMPAT_FORBID_ATTR,
       ALLOWED_URI_REGEXP: SAFE_FINAL_URI,
     });
   }
@@ -171,15 +231,48 @@ export function sanitizeHtml(html: string): string {
   });
 }
 
-/** 拦截正文内链接点击，防止 WebView 原地跳转或弹出无守卫新窗口 */
+export type ArticleClickEvent = {
+  type?: string;
+  button?: number;
+  target: EventTarget | null;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+};
+
+/** 拦截正文内链接点击（含中键 auxclick），防止 WebView 原地跳转或弹出无守卫新窗口 */
 export function handleArticleClick(
-  e: { target: EventTarget | null; preventDefault: () => void; stopPropagation: () => void },
+  e: ArticleClickEvent,
   onOpenUrl?: (url: string) => void,
 ): void {
+  if (e.type === "auxclick" && e.button !== 1) return;
   const el = e.target instanceof Element ? e.target.closest("a") : null;
   if (!el) return;
   e.preventDefault();
   e.stopPropagation();
   const href = abs(el.getAttribute("href") || "", strictSecurity);
   if (href && onOpenUrl) onOpenUrl(href);
+}
+
+/** 统一处理正文容器的点击与中键事件：图片缩放预览、链接安全拦截 */
+export function handleArticleBodyClick(
+  e: ArticleClickEvent,
+  onOpenImage?: (src: string) => void,
+  onOpenUrl?: (url: string) => void,
+): void {
+  if (e.type === "auxclick") {
+    if (e.button === 1) handleArticleClick(e, onOpenUrl);
+    return;
+  }
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.tagName === "IMG") {
+    const img = target as HTMLImageElement;
+    const src = img.currentSrc || img.getAttribute("src");
+    if (src) {
+      e.preventDefault();
+      e.stopPropagation();
+      onOpenImage?.(src);
+      return;
+    }
+  }
+  handleArticleClick(e, onOpenUrl);
 }

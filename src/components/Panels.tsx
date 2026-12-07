@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api, fmt, cover as imageCover } from "../api";
-import { handleArticleClick, sanitizeHtml } from "../html";
+import { handleArticleBodyClick, isHtml, sanitizeHtml } from "../html";
 import type { Comment, CommentPage, Episode } from "../types";
 import { useStore, useStoreFields, type ArticleFontSize } from "../store";
 import { Avatar, Empty, ImageLightbox } from "./ui";
@@ -327,6 +327,7 @@ export function ArticlePanel({ title, html, cover, hot, onClose }: {
     })),
   );
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const hasHtml = useMemo(() => isHtml(html, strictSecurity), [html, strictSecurity]);
   const safeHtml = useMemo(() => sanitizeHtml(html), [html, strictSecurity, mediaBase]);
   const openSafeLink = (url: string) => {
     api.openUrl(url).catch(() => {
@@ -370,25 +371,28 @@ export function ArticlePanel({ title, html, cover, hot, onClose }: {
           />
         )}
         <h2 className="text-[16px] font-bold text-on leading-snug">{title}</h2>
-        <div
-          className="article-body mt-3"
-          style={{ "--article-fs": `${articleFontSize}px` } as React.CSSProperties}
-          onClick={(e) => {
-            const target = e.target as HTMLElement | null;
-            if (target?.tagName === "IMG") {
-              const src = (target as HTMLImageElement).currentSrc || target.getAttribute("src");
-              if (src) {
-                e.preventDefault();
-                e.stopPropagation();
-                setLightboxSrc(src);
-                return;
-              }
-            }
-            handleArticleClick(e, openSafeLink);
-          }}
-          dangerouslySetInnerHTML={{ __html: safeHtml }}
-        />
-        {!safeHtml && <p className="text-[12px] text-dim mt-4">这篇内容没有正文，可能只有图片或视频。</p>}
+        {hasHtml ? (
+          safeHtml ? (
+            <div
+              className="article-body mt-3"
+              style={{ "--article-fs": `${articleFontSize}px` } as React.CSSProperties}
+              onClick={(e) => handleArticleBodyClick(e, setLightboxSrc, openSafeLink)}
+              onAuxClick={(e) => handleArticleBodyClick(e, setLightboxSrc, openSafeLink)}
+              dangerouslySetInnerHTML={{ __html: safeHtml }}
+            />
+          ) : (
+            <p className="text-[12px] text-dim mt-4">这篇内容没有正文，可能只有图片或视频。</p>
+          )
+        ) : html.trim() ? (
+          <div
+            className="mt-3 rounded-xl bg-s2 border border-line p-3.5 leading-relaxed text-on whitespace-pre-wrap"
+            style={{ fontSize: `${articleFontSize}px` }}
+          >
+            {html}
+          </div>
+        ) : (
+          <p className="text-[12px] text-dim mt-4">这篇内容没有正文，可能只有图片或视频。</p>
+        )}
       </div>
       <ImageLightbox src={lightboxSrc} alt={title} onClose={() => setLightboxSrc(null)} />
     </div>

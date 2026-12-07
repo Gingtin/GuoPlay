@@ -9,7 +9,7 @@ import { SkeletonWaterfallCard } from "../components/cards";
 import { Empty, ImageLightbox, Img } from "../components/ui";
 import Player from "../components/Player";
 import { IBack, IFireF, IPlayF } from "../icons";
-import { handleArticleClick, sanitizeHtml } from "../html";
+import { handleArticleBodyClick, isHtml, sanitizeHtml } from "../html";
 
 const FONT_OPTIONS: { size: ArticleFontSize; label: string }[] = [
   { size: 13, label: "A-" },
@@ -136,8 +136,6 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
     </div>
   );
 }
-
-const isHtml = (s: string) => /<(p|div|br|img|h[1-6]|ul|ol|li|blockquote|span|strong|em)\b/i.test(s);
 
 /* ================= 吃瓜详情（网页式浏览 + 字号调节 + Lightbox） ================= */
 export function PostDetail({ id, onBack, active = true }: { id: number; onBack: () => void; active?: boolean }) {
@@ -269,24 +267,13 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
                 </div>
               )}
               {post.content && (
-                (isHtml(post.content) || (!strictSecurity && /<[a-z][\s\S]*>/i.test(post.content)))
+                isHtml(post.content, strictSecurity)
                   ? (
                     <div
                       className="article-body mt-4"
                       style={{ "--article-fs": `${articleFontSize}px` } as React.CSSProperties}
-                      onClick={(e) => {
-                        const target = e.target as HTMLElement | null;
-                        if (target?.tagName === "IMG") {
-                          const src = (target as HTMLImageElement).currentSrc || target.getAttribute("src");
-                          if (src) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setLightboxSrc(src);
-                            return;
-                          }
-                        }
-                        handleArticleClick(e, openSafeLink);
-                      }}
+                      onClick={(e) => handleArticleBodyClick(e, setLightboxSrc, openSafeLink)}
+                      onAuxClick={(e) => handleArticleBodyClick(e, setLightboxSrc, openSafeLink)}
                       dangerouslySetInnerHTML={{ __html: safeHtml }}
                     />
                   ) : (

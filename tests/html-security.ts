@@ -1,4 +1,4 @@
-import { handleArticleClick, sanitizeHtml, setStrictSecurity } from "../src/html";
+import { handleArticleBodyClick, handleArticleClick, isHtml, sanitizeHtml, setStrictSecurity } from "../src/html";
 import { setMediaProxy } from "../src/api";
 import DOMPurify from "dompurify";
 
@@ -126,16 +126,72 @@ await test("sanitizeHtml is idempotent and intercepts link clicks", () => {
   assert(ev.defaultPrevented && opened === "https://site.example/video/123", "link click not intercepted safely");
 });
 
-await test("relaxed mode fallback keeps XSS protection while relaxing strict host/style rules", () => {
+await test("relaxed mode fallback keeps XSS protection, forbids form/style, and relaxes strict host rules", () => {
   try {
     setStrictSecurity(false);
-    const out = sanitizeHtml('<p style="color:red"><a href="http://nas.local/item">local</a><script>window.__guoplayAudit=1</script><img src=x onerror="window.__guoplayAudit=1"></p>');
+    const out = sanitizeHtml(
+      '<p style="color:red"><a href="http://nas.local/item">local</a>' +
+      '<form action="https://evil.example"><input name="x"><button>go</button></form>' +
+      '<map><area href="https://evil.example"></map>' +
+      '<script>window.__guoplayAudit=1</script><img src=x onerror="window.__guoplayAudit=1"></p>',
+    );
     fixture.innerHTML = out;
-    assert(!fixture.querySelector("script"), "script survived in relaxed mode");
-    assert(fixture.querySelector("p")?.getAttribute("style")?.includes("color"), "style stripped in relaxed mode");
+    assert(!fixture.querySelector("script,form,area,input,button"), "forbidden tag survived in relaxed mode");
+    assert(!fixture.querySelector("p")?.hasAttribute("style"), "inline style survived in relaxed mode");
     assert(fixture.querySelector("a")?.getAttribute("href") === "http://nas.local/item", "local host blocked in relaxed mode");
   } finally {
     setStrictSecurity(true);
+  }
+});
+
+await test("relaxed mode proxies video/audio/source media and strips unsafe or self-proxy targets", () => {
+  try {
+    setStrictSecurity(false);
+    const input =
+      '<video src="https://cdn.example/clip.mp4" poster="https://cdn.example/poster.jpg">' +
+      '<source src="https://cdn.example/stream.m3u8" srcset="https://cdn.example/bad.mp4">' +
+      `<source src="${TEST_PROXY_ORIGIN}/other-token/seg?u=https://cdn.example/spoof.mp4">` +
+      '<source src="http://guoplay.localhost/seg?u=https://cdn.example/spoof.mp4">' +
+      `<source src="${TEST_PROXY_BASE}/seg?u=http%3A%2F%2Ftauri.localhost%2Fsecret.mp4">` +
+      '</video>' +
+      '<audio src="javascript:alert(1)"></audio>';
+    const once = sanitizeHtml(input);
+    const twice = sanitizeHtml(once);
+    assert(once === twice, "media proxy rewrite is not idempotent");
+    fixture.innerHTML = twice;
+    const video = fixture.querySelector("video")!;
+    assert(video.getAttribute("src") === `${TEST_PROXY_BASE}/seg?u=${encodeURIComponent("https://cdn.example/clip.mp4")}`, "video src not proxied");
+    assert(video.getAttribute("poster") === `${TEST_PROXY_BASE}/img?u=${encodeURIComponent("https://cdn.example/poster.jpg")}`, "video poster not proxied");
+    const sources = fixture.querySelectorAll("source");
+    assert(sources.length === 1, "unsafe source not removed");
+    assert(sources[0].getAttribute("src") === `${TEST_PROXY_BASE}/hls?u=${encodeURIComponent("https://cdn.example/stream.m3u8")}`, "m3u8 source not proxied via /hls");
+    assert(!sources[0].hasAttribute("srcset"), "source srcset survived");
+    assert(!fixture.querySelector("audio")?.hasAttribute("src"), "unsafe audio src survived");
+  } finally {
+    setStrictSecurity(true);
+  }
+});
+
+await test("auxclick middle-button is intercepted and isHtml matches strict/compatible modes", () => {
+  assert(isHtml("<p>hello</p>", true), "p tag should be detected as HTML");
+  assert(!isHtml("plain text < 5", true), "plain text should not be detected as HTML");
+  assert(!isHtml('<video src="https://cdn.example/a.mp4"></video>', true), "video is not strict HTML");
+  assert(isHtml('<video src="https://cdn.example/a.mp4"></video>', false), "video is compatible HTML");
+
+  fixture.innerHTML = sanitizeHtml('<p><a href="https://site.example/video/456">middle</a></p>');
+  let opened = "";
+  const listener = (e: MouseEvent) => handleArticleBodyClick(e, undefined, (u) => { opened = u; });
+  fixture.addEventListener("auxclick", listener);
+  try {
+    const rightEv = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 2 });
+    fixture.querySelector("a")!.dispatchEvent(rightEv);
+    assert(!rightEv.defaultPrevented && opened === "", "right-click should not trigger link open");
+
+    const midEv = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    fixture.querySelector("a")!.dispatchEvent(midEv);
+    assert(midEv.defaultPrevented && opened === "https://site.example/video/456", "middle-click not intercepted");
+  } finally {
+    fixture.removeEventListener("auxclick", listener);
   }
 });
 

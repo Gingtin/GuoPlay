@@ -9,7 +9,7 @@ import { isStrictSecurity, setStrictSecurity } from "../src/html";
 let store: Pick<Store, "strictSecurity" | "strictSecurityReady" | "securityPending" | "setStrictSecurity">;
 function Probe() {
   store = useStoreFields("strictSecurity", "strictSecurityReady", "securityPending", "setStrictSecurity");
-  return <ArticlePanel title="test" html={'<p style="color:red">article</p>'} onClose={() => {}} />;
+  return <ArticlePanel title="test" html={'<p style="color:red"><a href="http://nas.local/item">local</a></p>'} onClose={() => {}} />;
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -44,7 +44,7 @@ try {
     media_proxy: { mode: "http", origin: "http://127.0.0.1:18080", base: "http://127.0.0.1:18080/fixture-token" },
   }));
   assert(!store!.strictSecurity && store!.strictSecurityReady && !isStrictSecurity(), "backend boot controls effective mode");
-  assert(document.querySelector(".article-body p")?.hasAttribute("style"), "open article uses compatible mode");
+  assert(!document.querySelector(".article-body p")?.hasAttribute("style") && document.querySelector(".article-body a")?.getAttribute("href") === "http://nas.local/item", "open article uses compatible mode without inline style");
   const save = deferred<boolean>();
   api.securitySet = () => save.promise;
   let saving!: Promise<void>;
@@ -52,7 +52,7 @@ try {
   assert(store!.securityPending && !store!.strictSecurity && !isStrictSecurity(), "pending write does not optimistically change mode");
   await act(async () => { save.resolve(true); await saving; });
   assert(store!.strictSecurity && isStrictSecurity() && !store!.securityPending, "successful backend write updates effective mode");
-  assert(!document.querySelector(".article-body p")?.hasAttribute("style"), "already open article rerenders on mode change");
+  assert(!document.querySelector(".article-body a")?.hasAttribute("href"), "already open article rerenders on mode change");
   api.securitySet = async () => { throw new Error("disk unavailable"); };
   let failed = false;
   await act(async () => { try { await store!.setStrictSecurity(false); } catch { failed = true; } });
