@@ -97,6 +97,8 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
   volumeRef.current = volume;
   const rateRef = useRef(rate);
   rateRef.current = rate;
+  const traceRef = useRef(trace);
+  traceRef.current = trace;
   const pipActive = useMedia3Pip();
   const sessionActive = active || pipActive;
   const reloadingRef = useRef(false);
@@ -159,10 +161,12 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     const bridge = getMedia3Bridge();
     if (!bridge || !isMedia3SessionOwner(ownerIdRef.current)) return;
     if (!m) {
-      bridge.setVolume(volume > 0 ? volume : 0.7);
+      bridge.setVolume(volumeRef.current > 0 ? volumeRef.current : 0.7);
     }
     bridge.setMuted(m);
   };
+  const applyMuteRef = useRef(applyMuteState);
+  applyMuteRef.current = applyMuteState;
 
   useImperativeHandle(ref, () => ({
     el: () => null,
@@ -183,7 +187,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     },
     toggle: () => {
       if (!isMedia3SessionOwner(ownerIdRef.current)) return;
-      trace("toggle.request", { backend: "android-media3" });
+      traceRef.current("toggle.request", { backend: "android-media3" });
       if (media3PausedRef.current) {
         if (!activeRef.current) return;
         media3WantedRef.current = true;
@@ -206,8 +210,9 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       callbacksRef.current.onWaiting?.();
       media3TimeRef.current = target;
       media3EndedRef.current = false;
+      nearEndFiredRef.current = false;
       media3PendingSeekEventRef.current = true;
-      trace("seek.assigned", { target, source, backend: "android-media3" });
+      traceRef.current("seek.assigned", { target, source, backend: "android-media3" });
       if (media3ReadyRef.current) {
         media3PendingSeekRef.current = null;
         bridge.seek(target);
@@ -220,11 +225,11 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
         bridge.play();
       }
     },
-    trace,
+    trace: (event: string, data?: Record<string, unknown>) => traceRef.current(event, data),
     rate: (r: number) => {
       if (isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setRate(r);
     },
-    mute: (m: boolean) => applyMuteState(m),
+    mute: (m: boolean) => applyMuteRef.current(m),
     volume: (vol: number) => {
       if (isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setVolume(vol);
     },
@@ -236,7 +241,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       setReady(false);
       setReloadSeq((n) => n + 1);
     },
-  }));
+  }), []);
 
   const releaseSession = useCallback(() => {
     loadedKeyRef.current = null;
@@ -253,10 +258,22 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     const bridge = acquireMedia3Session(ownerId);
     if (!bridge) return undefined;
 
+    let singleRaf = 0;
     let burstRaf = 0;
     let burstUntil = 0;
     const syncNow = () => syncStageElementBounds(ownerId, stageBoxRef.current, activeRef.current || isMedia3PipActive());
+    const scheduleSync = () => {
+      if (singleRaf || burstRaf) return;
+      singleRaf = window.requestAnimationFrame(() => {
+        singleRaf = 0;
+        syncNow();
+      });
+    };
     const runBurst = (durationMs = 450) => {
+      if (singleRaf) {
+        window.cancelAnimationFrame(singleRaf);
+        singleRaf = 0;
+      }
       burstUntil = Math.max(burstUntil, performance.now() + durationMs);
       if (burstRaf) return;
       const tick = () => {
@@ -384,10 +401,13 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     syncNow();
     runBurst(500);
 
+    const stageEl = stageBoxRef.current;
+    const scrollParent = stageEl?.closest(".fs-immersive, .fs-landscape") ? null : stageEl?.closest(".scroll-y");
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => runBurst(220)) : null;
-    if (ro && stageBoxRef.current) {
-      ro.observe(stageBoxRef.current);
+    if (ro && stageEl) {
+      ro.observe(stageEl);
       ro.observe(document.documentElement);
+      if (scrollParent) ro.observe(scrollParent);
     }
     const onLayoutShift = () => runBurst(320);
     const onVisibilityChange = () => {
@@ -396,25 +416,22 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
           media3WantedRef.current = false;
           media3PausedRef.current = true;
           getMedia3Bridge()?.pause();
-          trace("app.visibility_hidden", { backend: "android-media3", pip: false });
+          traceRef.current("app.visibility_hidden", { backend: "android-media3", pip: false });
         }
       }
     };
     window.addEventListener("resize", onLayoutShift);
     window.addEventListener("orientationchange", onLayoutShift);
-    window.addEventListener("scroll", syncNow, { capture: true, passive: true });
-    window.addEventListener("animationend", syncNow, { capture: true });
-    window.addEventListener("transitionend", syncNow, { capture: true });
+    scrollParent?.addEventListener("scroll", scheduleSync, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      if (singleRaf) window.cancelAnimationFrame(singleRaf);
       if (burstRaf) window.cancelAnimationFrame(burstRaf);
       ro?.disconnect();
       window.removeEventListener("resize", onLayoutShift);
       window.removeEventListener("orientationchange", onLayoutShift);
-      window.removeEventListener("scroll", syncNow, { capture: true });
-      window.removeEventListener("animationend", syncNow, { capture: true });
-      window.removeEventListener("transitionend", syncNow, { capture: true });
+      scrollParent?.removeEventListener("scroll", scheduleSync);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unsub();
       if (!activeRef.current && !isMedia3PipActive()) {

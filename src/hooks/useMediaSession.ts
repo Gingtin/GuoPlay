@@ -51,7 +51,12 @@ export function useMediaSession(opts: MediaSessionOptions) {
   const optsRef = useRef(opts);
   optsRef.current = opts;
   const lastPositionSyncRef = useRef(0);
-  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  type WakeLockHandle = {
+    release: () => Promise<void>;
+    addEventListener?: (type: "release", listener: () => void) => void;
+    removeEventListener?: (type: "release", listener: () => void) => void;
+  };
+  const wakeLockRef = useRef<WakeLockHandle | null>(null);
 
   const isPlaying = opts.active && !opts.paused;
 
@@ -60,9 +65,12 @@ export function useMediaSession(opts: MediaSessionOptions) {
     const releaseScreen = isPlaying ? acquireKeepScreenOn() : null;
     let disposed = false;
     let requesting = false;
+    let cleanupSentinelListener: (() => void) | null = null;
     const bridge = getAndroidBridge();
 
     const releaseWakeLock = () => {
+      cleanupSentinelListener?.();
+      cleanupSentinelListener = null;
       const current = wakeLockRef.current;
       if (!current) return;
       wakeLockRef.current = null;
@@ -72,17 +80,31 @@ export function useMediaSession(opts: MediaSessionOptions) {
     const requestWakeLock = () => {
       if (disposed || !isPlaying || bridge || wakeLockRef.current || requesting) return;
       if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
-      const wl = (navigator as unknown as { wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+      const wl = (navigator as unknown as { wakeLock?: { request: (type: "screen") => Promise<WakeLockHandle> } }).wakeLock;
       if (!wl) return;
       requesting = true;
       wl.request("screen")
         .then((sentinel) => {
           requesting = false;
-          if (disposed) {
+          if (disposed || !isPlaying || document.hidden) {
             void sentinel.release().catch(() => {});
-          } else {
-            wakeLockRef.current = sentinel;
+            return;
           }
+          const onSentinelRelease = () => {
+            if (wakeLockRef.current === sentinel) {
+              wakeLockRef.current = null;
+            }
+            cleanupSentinelListener?.();
+            cleanupSentinelListener = null;
+            if (!disposed && isPlaying && !document.hidden && !getAndroidBridge()) {
+              requestWakeLock();
+            }
+          };
+          sentinel.addEventListener?.("release", onSentinelRelease);
+          cleanupSentinelListener = () => {
+            sentinel.removeEventListener?.("release", onSentinelRelease);
+          };
+          wakeLockRef.current = sentinel;
         })
         .catch(() => {
           requesting = false;

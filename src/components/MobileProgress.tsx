@@ -3,6 +3,97 @@ import { fmtTime } from "../api";
 import { usePlaybackProgress } from "../playbackStore";
 import { IBack, IBoltF, IList, INext, IPauseF, IPlayF } from "../icons";
 
+function useMobileBarScrub({
+  duration,
+  rotated,
+  onInteract,
+  onSeek,
+  onTrace,
+}: {
+  duration: number;
+  rotated?: boolean;
+  onInteract?: () => void;
+  onSeek: (target: number) => void;
+  onTrace?: (event: string, data?: Record<string, unknown>) => void;
+}) {
+  const [barPct, setBarPct] = useState<number | null>(null);
+  const activePointerId = useRef<number | null>(null);
+  const lastPctRef = useRef<number | null>(null);
+
+  const barPctAt = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
+    const r = barEl?.getBoundingClientRect();
+    if (!r) return null;
+    const span = rotated ? r.height : r.width;
+    if (!span) return null;
+    const raw = rotated ? (clientY - r.top) / span : (clientX - r.left) / span;
+    return Math.max(0, Math.min(1, raw));
+  };
+
+  const updatePct = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
+    const pct = barPctAt(barEl, clientX, clientY);
+    if (pct == null) return null;
+    lastPctRef.current = pct;
+    setBarPct(pct);
+    return pct;
+  };
+
+  const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== null || e.button !== 0) return;
+    e.stopPropagation();
+    onInteract?.();
+    onTrace?.("seek.input.down", { input: "mobile_bar" });
+    activePointerId.current = e.pointerId;
+    const el = e.currentTarget as HTMLElement;
+    try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    updatePct(el, e.clientX, e.clientY);
+  };
+
+  const onBarMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== e.pointerId) return;
+    e.stopPropagation();
+    onInteract?.();
+    onTrace?.("seek.input.move", { input: "mobile_bar" });
+    updatePct(e.currentTarget as HTMLElement, e.clientX, e.clientY);
+  };
+
+  const onBarUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== e.pointerId) return;
+    activePointerId.current = null;
+    e.stopPropagation();
+    onInteract?.();
+    const el = e.currentTarget as HTMLElement;
+    try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    const pct = barPctAt(el, e.clientX, e.clientY) ?? lastPctRef.current;
+    lastPctRef.current = null;
+    setBarPct(null);
+    if (pct != null && duration > 0) {
+      const target = Math.max(0, Math.min(duration - 0.15, pct * duration));
+      onTrace?.("seek.input.up", { input: "mobile_bar", target });
+      onSeek(target);
+    }
+  };
+
+  const onBarCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== e.pointerId) return;
+    activePointerId.current = null;
+    e.stopPropagation();
+    lastPctRef.current = null;
+    setBarPct(null);
+    onTrace?.("seek.input.cancel", { input: "mobile_bar" });
+  };
+
+  return {
+    barPct,
+    barProps: {
+      onPointerDown: onBarDown,
+      onPointerMove: onBarMove,
+      onPointerUp: onBarUp,
+      onPointerCancel: onBarCancel,
+      onLostPointerCapture: onBarCancel,
+    },
+  };
+}
+
 type MobileFeedMiniBarProps = {
   duration: number;
   rotated?: boolean;
@@ -14,61 +105,7 @@ type MobileFeedMiniBarProps = {
 
 export function MobileFeedMiniBar({ duration, rotated, paused = false, onTogglePlay, onSeek, onTrace }: MobileFeedMiniBarProps) {
   const { time } = usePlaybackProgress();
-  const [barPct, setBarPct] = useState<number | null>(null);
-  const barScrub = useRef(false);
-
-  const barPctAt = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
-    const r = barEl?.getBoundingClientRect();
-    if (!r) return null;
-    const span = rotated ? r.height : r.width;
-    if (!span) return null;
-    const raw = rotated ? (clientY - r.top) / span : (clientX - r.left) / span;
-    return Math.max(0, Math.min(1, raw));
-  };
-
-  const barSeekTo = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
-    const pct = barPctAt(barEl, clientX, clientY);
-    if (pct == null) return null;
-    setBarPct(pct);
-    return pct;
-  };
-
-  const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    onTrace?.("seek.input.down", { input: "mobile_bar" });
-    barScrub.current = true;
-    const el = e.currentTarget as HTMLElement;
-    try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    barSeekTo(el, e.clientX, e.clientY);
-  };
-
-  const onBarMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!barScrub.current) return;
-    e.stopPropagation();
-    onTrace?.("seek.input.move", { input: "mobile_bar" });
-    barSeekTo(e.currentTarget as HTMLElement, e.clientX, e.clientY);
-  };
-
-  const onBarUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!barScrub.current) return;
-    barScrub.current = false;
-    e.stopPropagation();
-    const pct = barPctAt(e.currentTarget as HTMLElement, e.clientX, e.clientY) ?? barPct;
-    setBarPct(null);
-    if (pct != null && duration > 0) {
-      const target = Math.max(0, Math.min(duration - 0.15, pct * duration));
-      onTrace?.("seek.input.up", { input: "mobile_bar", target });
-      onSeek(target);
-    }
-  };
-
-  const onBarCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!barScrub.current) return;
-    barScrub.current = false;
-    e.stopPropagation();
-    setBarPct(null);
-    onTrace?.("seek.input.cancel", { input: "mobile_bar" });
-  };
+  const { barPct, barProps } = useMobileBarScrub({ duration, rotated, onSeek, onTrace });
 
   const barProgress = barPct ?? (duration ? time / duration : 0);
 
@@ -93,10 +130,7 @@ export function MobileFeedMiniBar({ duration, rotated, paused = false, onToggleP
       <div
         className="flex-1 relative h-full flex items-center cursor-pointer"
         style={{ touchAction: "none" }}
-        onPointerDown={onBarDown}
-        onPointerMove={onBarMove}
-        onPointerUp={onBarUp}
-        onPointerCancel={onBarCancel}
+        {...barProps}
       >
         <div
           className={`relative w-full rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
@@ -163,64 +197,7 @@ export function MobileFullscreenControls({
   setSpeedLock, setRate, onTogglePlay, onSeek, onOpenEpisodes, onNext, onExitFs, onResetZoom, onInteract, onTrace,
 }: MobileFullscreenControlsProps) {
   const { time } = usePlaybackProgress();
-  const [barPct, setBarPct] = useState<number | null>(null);
-  const barScrub = useRef(false);
-
-  const barPctAt = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
-    const r = barEl?.getBoundingClientRect();
-    if (!r) return null;
-    const span = rotated ? r.height : r.width;
-    if (!span) return null;
-    const raw = rotated ? (clientY - r.top) / span : (clientX - r.left) / span;
-    return Math.max(0, Math.min(1, raw));
-  };
-
-  const barSeekTo = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
-    const pct = barPctAt(barEl, clientX, clientY);
-    if (pct == null) return null;
-    setBarPct(pct);
-    return pct;
-  };
-
-  const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    onInteract?.();
-    onTrace?.("seek.input.down", { input: "mobile_bar" });
-    barScrub.current = true;
-    const el = e.currentTarget as HTMLElement;
-    try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    barSeekTo(el, e.clientX, e.clientY);
-  };
-
-  const onBarMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!barScrub.current) return;
-    e.stopPropagation();
-    onInteract?.();
-    onTrace?.("seek.input.move", { input: "mobile_bar" });
-    barSeekTo(e.currentTarget as HTMLElement, e.clientX, e.clientY);
-  };
-
-  const onBarUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!barScrub.current) return;
-    barScrub.current = false;
-    e.stopPropagation();
-    onInteract?.();
-    const pct = barPctAt(e.currentTarget as HTMLElement, e.clientX, e.clientY) ?? barPct;
-    setBarPct(null);
-    if (pct != null && duration > 0) {
-      const target = Math.max(0, Math.min(duration - 0.15, pct * duration));
-      onTrace?.("seek.input.up", { input: "mobile_bar", target });
-      onSeek(target);
-    }
-  };
-
-  const onBarCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!barScrub.current) return;
-    barScrub.current = false;
-    e.stopPropagation();
-    setBarPct(null);
-    onTrace?.("seek.input.cancel", { input: "mobile_bar" });
-  };
+  const { barPct, barProps } = useMobileBarScrub({ duration, rotated, onInteract, onSeek, onTrace });
 
   const barProgress = barPct ?? (duration ? time / duration : 0);
   const visClass = visible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none";
@@ -276,8 +253,7 @@ export function MobileFullscreenControls({
         style={{ background: "linear-gradient(0deg, rgba(11,11,15,.82) 0%, rgba(11,11,15,.35) 55%, transparent 100%)" }}
       />
       <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: rotated || vpLandscape ? 48 : "calc(var(--sab, 0px) + 54px)", height: 26 }}>
-        <div className="relative h-full" style={{ touchAction: "none" }}
-          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarCancel}>
+        <div className="relative h-full" style={{ touchAction: "none" }} {...barProps}>
           <div className={`absolute inset-x-0 bottom-[10px] rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
             style={{ background: "rgba(255,255,255,.28)" }}>
             <div className="h-full rounded-full bg-primary" style={{ width: `${barProgress * 100}%` }} />

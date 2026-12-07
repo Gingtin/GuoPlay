@@ -70,6 +70,14 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
   });
   const activity = usePlaybackActivity(videoRef, hlsRef, { active, autoPlay, src, trace });
   const nearEndFiredRef = useRef(false);
+  const activityRef = useRef(activity);
+  activityRef.current = activity;
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const traceRef = useRef(trace);
+  traceRef.current = trace;
 
   const reportSizeAndDuration = (v: HTMLVideoElement) => {
     if (v.duration && Number.isFinite(v.duration) && v.duration > 0) {
@@ -100,6 +108,7 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     if (!Number.isFinite(t)) return;
     const v = videoRef.current;
     if (!v) return;
+    nearEndFiredRef.current = false;
     cancelSeekResume();
     const dur = v.duration && Number.isFinite(v.duration) ? v.duration : 0;
     const target = dur > 0 ? Math.max(0, Math.min(dur - 0.15, t)) : Math.max(0, t);
@@ -149,43 +158,48 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     if (!v) return;
     const wasPlaying = !v.paused && !v.ended;
     if (!m && v.volume <= 0) {
-      v.volume = volume > 0 ? volume : 0.7;
+      v.volume = volumeRef.current > 0 ? volumeRef.current : 0.7;
     }
     v.muted = m;
-    if (!m && wasPlaying && activity.isActive()) {
+    if (!m && wasPlaying && activityRef.current.isActive()) {
       if (v.paused) {
-        activity.play("unmute_resume", true);
+        activityRef.current.play("unmute_resume", true);
       } else {
         queueMicrotask(() => {
           const cur = videoRef.current;
-          if (cur && cur.paused && !cur.ended && activity.isActive()) {
-            activity.play("unmute_resume", true);
+          if (cur && cur.paused && !cur.ended && activityRef.current.isActive()) {
+            activityRef.current.play("unmute_resume", true);
           }
         });
       }
     }
   };
 
+  const safeSeekRef = useRef(safeSeek);
+  safeSeekRef.current = safeSeek;
+  const applyMuteRef = useRef(applyMuteState);
+  applyMuteRef.current = applyMuteState;
+
   useImperativeHandle(ref, () => ({
     el: () => videoRef.current,
     isPaused: () => videoRef.current?.paused ?? true,
     currentTime: () => videoRef.current?.currentTime ?? 0,
     enterPip: () => false,
-    play: () => activity.play("handle"),
-    pause: () => activity.pause(),
+    play: () => activityRef.current.play("handle"),
+    pause: () => activityRef.current.pause(),
     toggle: () => {
       const v = videoRef.current;
       if (!v) return;
-      trace("toggle.request");
-      if (v.paused) activity.play("toggle"); else activity.pause("toggle");
+      traceRef.current("toggle.request");
+      if (v.paused) activityRef.current.play("toggle"); else activityRef.current.pause("toggle");
     },
-    seek: (t: number, sourceOrAutoResume: string | boolean = "handle") => safeSeek(t, sourceOrAutoResume),
-    trace,
+    seek: (t: number, sourceOrAutoResume: string | boolean = "handle") => safeSeekRef.current(t, sourceOrAutoResume),
+    trace: (event: string, data?: Record<string, unknown>) => traceRef.current(event, data),
     rate: (r: number) => {
       const v = videoRef.current;
       if (v) v.playbackRate = r;
     },
-    mute: (m: boolean) => applyMuteState(m),
+    mute: (m: boolean) => applyMuteRef.current(m),
     volume: (vol: number) => {
       const v = videoRef.current;
       if (v) v.volume = vol;
@@ -204,12 +218,13 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
       if (hlsRef.current) {
         try {
           hlsRef.current.startLoad(cur);
-          activity.play("reload");
+          activityRef.current.play("reload");
           return;
         } catch { /* ignore */ }
       }
-      const proxied = isLocalMedia(src);
-      const url = proxied ? src : mediaUrl(src);
+      const curSrc = srcRef.current;
+      const proxied = isLocalMedia(curSrc);
+      const url = proxied ? curSrc : mediaUrl(curSrc);
       if (!url) return;
       const shouldUseHls = isPlaylistUrl(url) || !isSegmentUrl(url);
       if (shouldUseHls) {
@@ -221,9 +236,9 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
       if (cur > 0) {
         try { v.currentTime = cur; } catch { /* ignore */ }
       }
-      activity.play("reload");
+      activityRef.current.play("reload");
     },
-  }));
+  }), []);
 
   useEffect(() => {
     const video = videoRef.current;

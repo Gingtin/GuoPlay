@@ -178,22 +178,37 @@ export function usePlayerDiagnostics(videoRef: RefObject<HTMLVideoElement | null
     };
     const events = ["loadstart", "loadedmetadata", "loadeddata", "play", "pause", "playing", "waiting", "stalled", "seeking", "seeked", "ended", "error", "emptied", "abort", "ratechange", "volumechange", "canplay"];
     events.forEach(event => v.addEventListener(event, onEvent));
-    const stateChange = () => { if (playbackLogEnabled()) emit("player.snapshot"); else pending.current = null; };
-    const unsubscribe = subscribe(stateChange);
-    const heartbeat = setInterval(() => {
-      if (!playbackLogEnabled()) return;
-      const p = pending.current;
-      if (p && performance.now() - p.start > 8000 && timeoutReported !== p.id) {
-        timeoutReported = p.id;
-        emit("seek.timeout", { seek: p.id, target: round(p.target), elapsed_ms: Math.round(performance.now() - p.start) });
+    const stateChange = () => {
+      if (playbackLogEnabled()) emit("player.snapshot");
+      else pending.current = null;
+      syncHeartbeat();
+    };
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const syncHeartbeat = () => {
+      if (playbackLogEnabled()) {
+        if (heartbeat !== undefined) return;
+        heartbeat = setInterval(() => {
+          if (!playbackLogEnabled()) return;
+          const p = pending.current;
+          if (p && performance.now() - p.start > 8000 && timeoutReported !== p.id) {
+            timeoutReported = p.id;
+            emit("seek.timeout", { seek: p.id, target: round(p.target), elapsed_ms: Math.round(performance.now() - p.start) });
+          }
+          if (performance.now() - lastHeartbeat >= 5000) { lastHeartbeat = performance.now(); emit("player.heartbeat"); }
+        }, 1000);
+      } else if (heartbeat !== undefined) {
+        clearInterval(heartbeat);
+        heartbeat = undefined;
       }
-      if (performance.now() - lastHeartbeat >= 5000) { lastHeartbeat = performance.now(); emit("player.heartbeat"); }
-    }, 1000);
+    };
+    const unsubscribe = subscribe(stateChange);
+    syncHeartbeat();
     emit("player.mount");
     return () => {
       emit("player.unmount");
       events.forEach(event => v.removeEventListener(event, onEvent));
-      clearInterval(heartbeat); unsubscribe();
+      if (heartbeat !== undefined) clearInterval(heartbeat);
+      unsubscribe();
       if (frame != null) v.cancelVideoFrameCallback?.(frame);
     };
   }, []);

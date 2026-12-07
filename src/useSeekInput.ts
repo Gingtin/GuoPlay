@@ -10,6 +10,8 @@ type Props = {
 export function useSeekInput({ time, duration, enabled = true, resetKey, onSeek, onInteraction }: Props) {
   const [preview, setPreview] = useState<number | null>(null);
   const pointer = useRef<{ id: number; x: number; moved: boolean; target: number; el: HTMLInputElement } | null>(null);
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
   const latest = useRef({ onSeek, onInteraction }); latest.current = { onSeek, onInteraction };
   const seekable = enabled && Number.isFinite(duration) && duration > 0;
   const release = () => {
@@ -21,11 +23,12 @@ export function useSeekInput({ time, duration, enabled = true, resetKey, onSeek,
     if (p) latest.current.onInteraction?.("cancel", p.moved ? "drag" : "click", p.target);
     release(); setPreview(null);
   };
-  useEffect(() => { cancel(); }, [seekable, duration, resetKey]);
+  useEffect(() => { cancel(); }, [seekable, resetKey]);
   useEffect(() => () => { release(); }, []);
   const targetAt = (e: PointerEvent<HTMLInputElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    return rect.width ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * duration : 0;
+    const dur = Number.isFinite(durationRef.current) && durationRef.current > 0 ? durationRef.current : 0;
+    return rect.width ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * dur : 0;
   };
   const displayTime = preview ?? time;
   return {

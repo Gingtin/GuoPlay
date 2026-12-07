@@ -208,10 +208,11 @@ export default function Player({
     else el.requestFullscreen().catch(() => {});
   };
 
-  const calcTouchTarget = (el: HTMLInputElement, clientX: number) => {
+  const calcTouchTarget = (el: HTMLInputElement, clientX: number, clientY: number) => {
     const rect = el.getBoundingClientRect();
-    const span = rect.width || 1;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / span));
+    const span = (rotated ? rect.height : rect.width) || 1;
+    const raw = rotated ? (clientY - rect.top) / span : (clientX - rect.left) / span;
+    const ratio = Math.max(0, Math.min(1, raw));
     return ratio * (Number.isFinite(duration) && duration > 0 ? duration : 0);
   };
 
@@ -331,7 +332,7 @@ export default function Player({
               onTouchStart={(e) => {
                 if (!active || controlsLocked || !Number.isFinite(duration) || duration <= 0 || !e.touches.length) return;
                 e.stopPropagation();
-                const target = calcTouchTarget(e.currentTarget, e.touches[0].clientX);
+                const target = calcTouchTarget(e.currentTarget, e.touches[0].clientX, e.touches[0].clientY);
                 touchScrubRef.current = { active: true, target };
                 clearHideTimer();
                 setControlsVisible(true);
@@ -342,7 +343,7 @@ export default function Player({
               onTouchMove={(e) => {
                 if (!touchScrubRef.current.active || !e.touches.length) return;
                 e.stopPropagation();
-                const target = calcTouchTarget(e.currentTarget, e.touches[0].clientX);
+                const target = calcTouchTarget(e.currentTarget, e.touches[0].clientX, e.touches[0].clientY);
                 touchScrubRef.current.target = target;
                 setTouchPreview(target);
               }}
@@ -350,7 +351,7 @@ export default function Player({
                 if (!touchScrubRef.current.active) return;
                 e.stopPropagation();
                 const touch = e.changedTouches[0];
-                const target = touch ? calcTouchTarget(e.currentTarget, touch.clientX) : (touchScrubRef.current.target ?? time);
+                const target = touch ? calcTouchTarget(e.currentTarget, touch.clientX, touch.clientY) : (touchScrubRef.current.target ?? time);
                 touchScrubRef.current = { active: false, target: null };
                 setTouchPreview(null);
                 setScrubbing(false);

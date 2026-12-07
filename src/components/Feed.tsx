@@ -207,18 +207,27 @@ export default function Feed({
 
   const [, setTimerTick] = useState(0);
   useEffect(() => {
-    if (!sleepTimerDeadline || !active) return;
-    const id = window.setInterval(() => {
-      if (Date.now() >= sleepTimerDeadline) {
-        videoRef.current?.pause();
-        setSleepTimer(null);
-        toast("睡眠定时已生效，已暂停播放", "info");
-      } else {
-        setTimerTick((t) => t + 1);
-      }
-    }, 10000);
-    return () => window.clearInterval(id);
-  }, [sleepTimerDeadline, active, setSleepTimer, toast]);
+    if (sleepTimerDeadline === null || !active) return undefined;
+    const expire = () => {
+      videoRef.current?.pause();
+      setSleepTimer(null);
+      toast("睡眠定时已生效，已暂停播放", "info");
+    };
+    const remaining = sleepTimerDeadline - Date.now();
+    if (remaining <= 0) {
+      expire();
+      return undefined;
+    }
+    const deadlineTimer = window.setTimeout(expire, remaining);
+    const pollId = !isDesktop && !fs ? window.setInterval(() => {
+      if (Date.now() >= sleepTimerDeadline) expire();
+      else setTimerTick((t) => t + 1);
+    }, 10000) : null;
+    return () => {
+      window.clearTimeout(deadlineTimer);
+      if (pollId !== null) window.clearInterval(pollId);
+    };
+  }, [sleepTimerDeadline, active, isDesktop, fs, setSleepTimer, toast]);
 
   const [switchingLine, setSwitchingLine] = useState(false);
   const handleFailoverLine = useCallback(async () => {
@@ -446,15 +455,18 @@ export default function Feed({
   const isLandscapeVideo = vsize.w > vsize.h && vsize.h > 0;
   const rotated = !isDesktop && fs && isLandscapeVideo && !vpLandscape;
 
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const keepPlayingTimers = useRef<number[]>([]);
   const keepPlayingThroughTransition = useCallback(() => {
     keepPlayingTimers.current.forEach((id) => window.clearTimeout(id));
     keepPlayingTimers.current = [];
     const engine = videoRef.current;
-    const shouldPlay = engine?.isPaused ? !engine.isPaused() : (engine?.el() ? !engine.el()!.paused : !paused);
+    const shouldPlay = engine?.isPaused ? !engine.isPaused() : (engine?.el() ? !engine.el()!.paused : !pausedRef.current);
     if (!shouldPlay) return;
-    for (const delay of [50, 150, 300, 500, 800]) {
+    for (const delay of [50, 160, 360]) {
       const tid = window.setTimeout(() => {
+        if (pausedRef.current) return;
         const eng = videoRef.current;
         if (!eng) return;
         const v = eng.el();
@@ -466,7 +478,7 @@ export default function Feed({
       }, delay);
       keepPlayingTimers.current.push(tid);
     }
-  }, [paused]);
+  }, []);
 
   useEffect(() => () => {
     keepPlayingTimers.current.forEach((id) => window.clearTimeout(id));
@@ -692,6 +704,17 @@ export default function Feed({
       toast("睡眠定时：本集已播完，已暂停播放", "info");
       return;
     }
+    if (fromOutro && !autoNext) {
+      if (duration > 0) {
+        const endTarget = Math.max(0, duration - 0.15);
+        timeRef.current = endTarget;
+        playbackProgressStore.setTime(endTarget);
+        videoRef.current?.seek(endTarget, false);
+      }
+      videoRef.current?.pause();
+      toast("已跳过片尾，已暂停播放", "info");
+      return;
+    }
     if (autoNext) {
       const next = episodes.find((e) => e.ep_num === curEp + 1);
       if (next) {
@@ -704,7 +727,7 @@ export default function Feed({
         toast("全剧已播完", "info");
       }
     }
-  }, [sleepTimerMinutes, setSleepTimer, toast, autoNext, episodes, curEp, pickEp, index, videoIds.length, go]);
+  }, [sleepTimerMinutes, setSleepTimer, toast, autoNext, duration, episodes, curEp, pickEp, index, videoIds.length, go]);
 
   onEndedRef.current = handlePlaybackEnded;
 
@@ -971,7 +994,6 @@ export default function Feed({
         videoRef.current?.seek(target, "mobile_gesture");
         if (curId && duration > 0) addHistory(curId, curEp, target, duration);
       }
-      if (g.playing && active) videoRef.current?.play();
       return;
     }
 
