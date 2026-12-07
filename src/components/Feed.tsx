@@ -129,7 +129,7 @@ export default function Feed({
 }: Props) {
   const {
     follows, isFav, toggleFavLocal, toggleFollowLocal, muted, setMuted, volume, setVolume, toast,
-    addHistory, getProgress, user, syncActiveLine, lineBase, setLoginOpen, autoNext, screenDim,
+    addHistory, getProgress, user, syncActiveLine, lineBase, activeSpaceId, sourceEpoch, setLoginOpen, autoNext, screenDim,
     sleepTimerMinutes, sleepTimerDeadline, setSleepTimer, theater, setTheater, fs, setFs,
     clean, setClean, controlsLocked, setControlsLocked, playbackRate, setPlaybackRate,
     skipRules, setSkipRule, restPoolAvailable,
@@ -149,6 +149,8 @@ export default function Feed({
       user: s.user,
       syncActiveLine: s.syncActiveLine,
       lineBase: s.lineBase,
+      activeSpaceId: s.activeSpaceId,
+      sourceEpoch: s.sourceEpoch,
       setLoginOpen: s.setLoginOpen,
       autoNext: s.autoNext,
       screenDim: s.screenDim,
@@ -178,9 +180,9 @@ export default function Feed({
   const videoRef = useRef<VideoHandle>(null);
   const [index, setIndex] = useState(startIndex);
   const [epMap, setEpMap] = useState<Record<number, number>>(() => (startEp ? { [videoIds[startIndex]]: startEp } : {}));
-  const [details, setDetails] = useState<Record<number, Detail>>({});
+  const [details, setDetails] = useState<Record<string, Detail>>({});
   const [playUrls, setPlayUrls] = useState<Record<string, string>>({});
-  const [posts, setPosts] = useState<Record<number, Post>>({});
+  const [posts, setPosts] = useState<Record<string, Post>>({});
 
   const timeRef = useRef(0);
   const [duration, setDuration] = useState(0);
@@ -299,10 +301,12 @@ export default function Feed({
     mode: "idle" | "hold" | "scrub" | "pan"; base: number; width: number; playing: boolean;
   } | null>(null);
 
-  const lineScope = lineBase || getActiveLineKey();
+  const rawLineKey = lineBase || getActiveLineKey();
+  const lineScope = `${activeSpaceId}|${sourceEpoch}|${rawLineKey}`;
   const prevLineScopeRef = useRef(lineScope);
   const curId = videoIds[index];
-  const detail = details[curId];
+  const detailKey = curId ? `${lineScope}|${curId}` : "";
+  const detail = detailKey ? details[detailKey] : undefined;
   const curEp = epMap[curId] || 1;
   const epKey = `${curId}:${curEp}`;
   const playKey = `${lineScope}|${epKey}`;
@@ -311,7 +315,8 @@ export default function Feed({
     videoRef.current?.trace("page.active", { active, view: mode, video_id: curId, episode: curEp });
   }, [active, mode, curId, curEp]);
   const episodes = detail?.episodes || [];
-  const post = posts[curId];
+  const postKey = curId ? `${lineScope}|${curId}` : "";
+  const post = postKey ? posts[postKey] : undefined;
   const skipRule = curId ? skipRules[curId] : undefined;
   const introSkippedKeyRef = useRef<string | null>(null);
   const outroTriggeredKeyRef = useRef<string | null>(null);
@@ -533,9 +538,10 @@ export default function Feed({
     let alive = true;
     const need = [videoIds[index], videoIds[index + 1]].filter(Boolean);
     need.forEach((id) => {
-      if (details[id]) return;
-      fetchVideoDetail(id, lineScope)
-        .then((d) => { if (alive) setDetails((m) => pruneRecord({ ...m, [id]: d }, curId, 20)); })
+      const k = `${lineScope}|${id}`;
+      if (details[k]) return;
+      fetchVideoDetail(id, rawLineKey)
+        .then((d) => { if (alive) setDetails((m) => pruneRecord({ ...m, [k]: d }, detailKey, 20)); })
         .catch(() => {});
     });
     return () => { alive = false; };
@@ -543,10 +549,10 @@ export default function Feed({
   }, [index, videoIds, lineScope]);
 
   useEffect(() => {
-    if (kind !== "post" || !curId || posts[curId]) return undefined;
+    if (kind !== "post" || !curId || posts[postKey]) return undefined;
     let alive = true;
-    fetchPostDetail(curId, lineScope)
-      .then((p) => { if (alive) setPosts((m) => pruneRecord({ ...m, [curId]: p }, curId, 20)); })
+    fetchPostDetail(curId, rawLineKey)
+      .then((p) => { if (alive) setPosts((m) => pruneRecord({ ...m, [postKey]: p }, postKey, 20)); })
       .catch(() => {});
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -555,7 +561,7 @@ export default function Feed({
   useEffect(() => {
     if (!curId || playUrls[playKey]) return undefined;
     let alive = true;
-    fetchPlayInfo(curId, curEp, lineScope)
+    fetchPlayInfo(curId, curEp, rawLineKey)
       .then((info) => {
         if (!alive) return;
         if (!info?.video_url) throw new Error("暂无播放地址");
@@ -1082,6 +1088,7 @@ export default function Feed({
               onPlaying={() => dispatchMachine({ type: "PLAYING" })}
               onPause={() => { persistLiveProgress(); dispatchMachine({ type: "PAUSE" }); }}
               onWaiting={() => dispatchMachine({ type: "WAITING" })}
+              onSeeked={(isPaused) => dispatchMachine({ type: "SEEKED", paused: isPaused })}
               onEnded={() => handlePlaybackEnded(false)}
               onError={(m) => dispatchMachine({ type: "ERROR", error: m })}
             />

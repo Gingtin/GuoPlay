@@ -245,6 +245,10 @@ try {
     decodeURIComponent(videoElBefore!.getAttribute("src") || "").includes("lineA.example.com"),
     "Feed initially plays lineA stream URL",
   );
+  assert(
+    (document.body.textContent || "").includes("lineA-详情-777"),
+    "Feed initially renders lineA detail title",
+  );
 
   // 外部线路切换（模拟设置页手动切线或后端推送 line:changed 事件）
   currentLineTag = "lineB";
@@ -267,6 +271,10 @@ try {
   assert(
     decodeURIComponent(videoElAfter!.getAttribute("src") || "").includes("lineB.example.com"),
     "Feed switches active video src to lineB URL without stale local playUrls",
+  );
+  assert(
+    (document.body.textContent || "").includes("lineB-详情-777"),
+    "Feed refreshes detail title to lineB without same-frame stale detail hit",
   );
 
   document.querySelector("#results")!.textContent = JSON.stringify({ passed: checks.length, failed: 0, checks });

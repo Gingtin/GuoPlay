@@ -263,7 +263,7 @@ export default function Player({
             onTogglePlay?.(false);
           }}
           onWaiting={() => dispatchMachine({ type: "WAITING" })}
-          onSeeked={() => dispatchMachine({ type: "SEEKED" })}
+          onSeeked={(isPaused) => dispatchMachine({ type: "SEEKED", paused: isPaused })}
           onError={(msg) => dispatchMachine({ type: "ERROR", error: msg })}
           onEnded={onEnded}
         />

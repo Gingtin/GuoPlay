@@ -134,6 +134,11 @@ async function seekChecks(page, legacy) {
   await clickProgress(page, .6);
   logs = await waitLog(page, "seek.ready");
   assert(await page.locator("video").evaluate(v => v.paused), "Paused seek must stay paused");
+  assert.equal(await page.locator(".spinner").count(), 0, "Paused seek must clear buffering spinner after seeked");
+  assert(
+    await page.getByRole("button", { name: legacy ? "播放" : "继续播放", exact: true }).first().isVisible(),
+    "Paused seek must restore paused UI state",
+  );
   const keyboardBefore = logs.length;
   await page.getByRole("slider", { name: "播放进度" }).focus();
   await page.keyboard.press("ArrowRight");

@@ -284,7 +284,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
           }
           if (media3PendingSeekEventRef.current) {
             media3PendingSeekEventRef.current = false;
-            cb.onSeeked?.();
+            cb.onSeeked?.(media3PausedRef.current);
           }
           break;
         }
@@ -315,7 +315,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
           cb.onTime?.(t);
           if (media3PendingSeekEventRef.current) {
             media3PendingSeekEventRef.current = false;
-            cb.onSeeked?.();
+            cb.onSeeked?.(media3PausedRef.current);
           }
           break;
         }
@@ -337,7 +337,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
           setReady(true);
           if (media3PendingSeekEventRef.current) {
             media3PendingSeekEventRef.current = false;
-            cb.onSeeked?.();
+            cb.onSeeked?.(media3PausedRef.current);
           }
           if (activeRef.current) cb.onPlaying?.();
           break;

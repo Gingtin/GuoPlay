@@ -26,7 +26,7 @@ export type PlaybackEvent =
   | { type: "PAUSE" }
   | { type: "WAITING" }
   | { type: "SEEKING"; target: number }
-  | { type: "SEEKED" }
+  | { type: "SEEKED"; paused: boolean }
   | { type: "ERROR"; error: string }
   | { type: "SWITCH_LINE" }
   | { type: "RETRY" }
@@ -68,9 +68,13 @@ export function playerStateReducer(
       return { ...current, status: "buffering", lastTransitionAt: now };
 
     case "SEEKED":
-      if (current.status === "buffering") {
-        // seeked 后如果没报错，保持 buffering 等待 playing 事件唤醒
-        return current;
+      if (current.status === "error" || current.status === "idle") return current;
+      if (current.status === "buffering" || current.status === "loading") {
+        return {
+          status: event.paused ? "paused" : "playing",
+          error: null,
+          lastTransitionAt: now,
+        };
       }
       return current;
 

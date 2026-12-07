@@ -522,8 +522,8 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
         }}
         onSeeking={() => onWaiting?.()}
         onSeeked={() => {
-          onSeeked?.();
           const v = videoRef.current;
+          onSeeked?.(Boolean(v ? v.paused : true));
           if (v && !v.paused && activity.isActive()) onPlaying?.();
         }}
         onError={(e) => {
