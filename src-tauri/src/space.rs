@@ -204,21 +204,9 @@ pub fn set_pin(space_id: &str, pin: &str, current_pin: Option<&str>) -> Result<(
     getrandom::fill(&mut salt).map_err(|_| "无法生成密码盐".to_string())?;
     let record = hash_pin(pin, &salt, PIN_ITERATIONS);
     let path = pin_path(space_id)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| "无法创建空间目录".to_string())?;
-    }
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(
-        &temp,
-        serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?,
-    )
-    .and_then(|_| std::fs::rename(&temp, &path))
-    .map_err(|_| "无法保存空间密码".to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    let payload = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+    crate::session::write_file_atomic_secure(&path, payload.as_bytes())
+        .map_err(|_| "无法保存空间密码".to_string())?;
     Ok(())
 }
 

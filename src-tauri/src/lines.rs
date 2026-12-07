@@ -58,10 +58,20 @@ pub async fn mirrors() -> Result<Value, String> {
     let Some(publish_page) = crate::space::publish_page() else {
         return Ok(json!({ "source": "", "script": "", "items": [] }));
     };
-    let html = get_text(&publish_page).await?;
+    let captured_epoch = crate::api::current_space_epoch();
+    let store = line_health::active();
+    let strict = crate::network_policy::strict_security();
+    let html = get_text(&publish_page, None).await?;
     let js_rel = script_src(&html).unwrap_or_else(|| "publish.js".to_string());
-    let js_url = absolute(&publish_page, &js_rel);
-    let js = get_text(&js_url).await?;
+    let js_url = resolve_publish_script_url(&publish_page, &js_rel, strict)?;
+    let expected_origin = if strict {
+        url::Url::parse(&publish_page)
+            .ok()
+            .map(|u| u.origin().ascii_serialization())
+    } else {
+        None
+    };
+    let js = get_text(&js_url, expected_origin.as_deref()).await?;
 
     let domains = js_array(&js, "var urls");
     let subs = js_array(&js, "var subdomains");
@@ -97,6 +107,12 @@ pub async fn mirrors() -> Result<Value, String> {
         return Err("地址发布页里没有可用的镜像地址".to_string());
     }
 
+    if crate::api::current_space_epoch() != captured_epoch
+        || !std::sync::Arc::ptr_eq(&line_health::active(), &store)
+    {
+        return Err("空间已切换，已放弃写入旧空间镜像缓存".to_string());
+    }
+
     let registered = line_health::register_mirrors(&normalized);
     let items: Vec<Value> = registered
         .iter()
@@ -118,18 +134,32 @@ pub async fn mirrors() -> Result<Value, String> {
 
 /// 10 分钟节流 + 单飞（single-flight）镜像缓存供给：供自动容灾与换线重试使用，避免发布页故障反复阻塞。
 pub async fn ensure_mirrors_cached() -> Vec<String> {
-    if let Some(items) = line_health::cached_mirrors(MIRRORS_CACHE_TTL_MS) {
+    let store = line_health::active();
+    let captured_epoch = crate::api::current_space_epoch();
+    let now_ms = line_health::now_ms();
+    if let Some(items) = store.cached_mirrors_at(MIRRORS_CACHE_TTL_MS, now_ms) {
         return items;
     }
     let _guard = MIRROR_FETCH_LOCK.lock().await;
-    if let Some(items) = line_health::cached_mirrors(MIRRORS_CACHE_TTL_MS) {
+    if crate::api::current_space_epoch() != captured_epoch
+        || !std::sync::Arc::ptr_eq(&line_health::active(), &store)
+    {
+        return Vec::new();
+    }
+    let now_ms = line_health::now_ms();
+    if let Some(items) = store.cached_mirrors_at(MIRRORS_CACHE_TTL_MS, now_ms) {
         return items;
     }
     if !line_health::should_refresh_mirrors() {
-        return line_health::cached_mirrors(u64::MAX).unwrap_or_default();
+        return store.cached_mirrors_at(u64::MAX, now_ms).unwrap_or_default();
     }
     let _ = mirrors().await;
-    line_health::cached_mirrors(u64::MAX).unwrap_or_default()
+    if crate::api::current_space_epoch() != captured_epoch {
+        return Vec::new();
+    }
+    store
+        .cached_mirrors_at(u64::MAX, line_health::now_ms())
+        .unwrap_or_default()
 }
 
 /// 可达性探测（并发 6 条一组）：识别质询页并将延迟/成败同步回写至 `line_health`。
@@ -137,13 +167,18 @@ const PROBE_MAX_URLS: usize = 64;
 const MAX_PUBLISH_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 pub async fn probe(urls: Vec<String>) -> Value {
+    let store = line_health::active();
+    let captured_epoch = crate::api::current_space_epoch();
     let bounded: Vec<String> = urls.into_iter().take(PROBE_MAX_URLS).collect();
     let mut out: Vec<Value> = Vec::new();
     for chunk in bounded.chunks(6) {
         let mut handles = Vec::new();
         for u in chunk {
             let u = u.clone();
-            handles.push(tokio::spawn(async move { probe_one(u).await }));
+            let store = store.clone();
+            handles.push(tokio::spawn(
+                async move { probe_one(u, store, captured_epoch).await },
+            ));
         }
         for h in handles {
             if let Ok(v) = h.await {
@@ -154,7 +189,11 @@ pub async fn probe(urls: Vec<String>) -> Value {
     json!(out)
 }
 
-async fn probe_one(url: String) -> Value {
+async fn probe_one(
+    url: String,
+    store: std::sync::Arc<line_health::HealthStore>,
+    captured_epoch: u64,
+) -> Value {
     let Some(norm) = crate::net::normalize_base(&url) else {
         return json!({ "url": url, "ok": false, "ms": 0, "error": "线路地址无效" });
     };
@@ -163,6 +202,8 @@ async fn probe_one(url: String) -> Value {
     let started = Instant::now();
     let res = crate::net::get(&target, PROBE_TIMEOUT, Some("application/json"), None).await;
     let ms = started.elapsed().as_millis() as u64;
+    let same_epoch = crate::api::current_space_epoch() == captured_epoch
+        && std::sync::Arc::ptr_eq(&line_health::active(), &store);
     match res {
         Ok(r) => {
             let status = r.status().as_u16();
@@ -189,13 +230,15 @@ async fn probe_one(url: String) -> Value {
                     == Some(1);
 
             if parsed_ok {
-                line_health::record_success(&norm, ms.max(1) as f64);
+                if same_epoch {
+                    line_health::record_success(&norm, ms.max(1) as f64);
+                }
                 json!({
                     "url": url,
                     "ok": true,
                     "status": status,
                     "ms": ms,
-                    "health": line_health::snapshot_for(&norm),
+                    "health": store.snapshot_for_at(&norm, line_health::now_ms()),
                 })
             } else {
                 let (category, err_msg) = if challenge {
@@ -215,33 +258,42 @@ async fn probe_one(url: String) -> Value {
                 } else {
                     (FailureCategory::BusinessOrAuth, format!("HTTP {status}"))
                 };
-                line_health::record_failure(&norm, category, started_ms);
+                if same_epoch {
+                    line_health::record_failure(&norm, category, started_ms);
+                }
                 json!({
                     "url": url,
                     "ok": false,
                     "status": status,
                     "ms": ms,
                     "error": err_msg,
-                    "health": line_health::snapshot_for(&norm),
+                    "health": store.snapshot_for_at(&norm, line_health::now_ms()),
                 })
             }
         }
         Err(e) => {
             let cat = crate::net::classify_error_message(&e);
-            line_health::record_failure(&norm, cat, started_ms);
+            if same_epoch {
+                line_health::record_failure(&norm, cat, started_ms);
+            }
             json!({
                 "url": url,
                 "ok": false,
                 "ms": ms,
                 "error": e,
-                "health": line_health::snapshot_for(&norm),
+                "health": store.snapshot_for_at(&norm, line_health::now_ms()),
             })
         }
     }
 }
 
-async fn get_text(url: &str) -> Result<String, String> {
+async fn get_text(url: &str, expected_origin: Option<&str>) -> Result<String, String> {
     let resp = crate::net::get(url, Duration::from_secs(12), None, None).await?;
+    if let Some(origin) = expected_origin {
+        if resp.url().origin().ascii_serialization() != origin {
+            return Err("发布页脚本重定向到非同源地址".to_string());
+        }
+    }
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
@@ -263,14 +315,20 @@ fn script_src(html: &str) -> Option<String> {
     None
 }
 
-fn absolute(base: &str, rel: &str) -> String {
-    if rel.starts_with("http://") || rel.starts_with("https://") {
-        return rel.to_string();
+fn resolve_publish_script_url(
+    publish_page: &str,
+    rel: &str,
+    strict: bool,
+) -> Result<String, String> {
+    let publish_url = url::Url::parse(publish_page).map_err(|_| "发布页地址无效".to_string())?;
+    let js_url = crate::network_policy::redirect_target_with_mode(&publish_url, rel, strict)?;
+    if publish_url.scheme() == "https" && js_url.scheme() != "https" {
+        return Err("禁止 HTTPS 降级加载发布页脚本".to_string());
     }
-    url::Url::parse(base)
-        .and_then(|u| u.join(rel))
-        .map(|u| u.to_string())
-        .unwrap_or_else(|_| rel.to_string())
+    if strict && js_url.origin() != publish_url.origin() {
+        return Err("发布页脚本不允许跨源加载".to_string());
+    }
+    Ok(js_url.to_string())
 }
 
 /// 取 JS 里 `var <name> = [ ... ]` 的字符串数组（去掉行尾 `//` 注释，但保留字符串里的 `//`）。
@@ -367,15 +425,34 @@ var foreverUrls = [
     }
 
     #[test]
-    fn resolves_relative_script() {
+    fn resolves_relative_script_and_blocks_downgrade_or_cross_origin() {
         assert_eq!(
-            absolute("https://publish.example/", "publish.js?20261103-2"),
+            resolve_publish_script_url("https://publish.example/", "publish.js?20261103-2", true)
+                .unwrap(),
             "https://publish.example/publish.js?20261103-2"
         );
         assert_eq!(
-            absolute("https://publish.example/", "/a/b.js"),
+            resolve_publish_script_url("https://publish.example/", "/a/b.js", true).unwrap(),
             "https://publish.example/a/b.js"
         );
+        assert!(resolve_publish_script_url(
+            "https://publish.example/",
+            "http://publish.example/publish.js",
+            true
+        )
+        .is_err());
+        assert!(resolve_publish_script_url(
+            "https://publish.example/",
+            "http://publish.example/publish.js",
+            false
+        )
+        .is_err());
+        assert!(resolve_publish_script_url(
+            "https://publish.example/",
+            "https://evil.example/publish.js",
+            true
+        )
+        .is_err());
     }
 
     #[test]

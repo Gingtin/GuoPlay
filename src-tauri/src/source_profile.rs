@@ -384,15 +384,12 @@ pub fn bind(dir: &Path) {
 
 fn remove_space_lock_and_session(space_dir: &Path) {
     let _ = std::fs::remove_file(space_dir.join("pin.json"));
-    let _ = std::fs::remove_file(space_dir.join("pin.json.tmp"));
     let _ = std::fs::remove_file(space_dir.join("session.json"));
     if let Ok(entries) = std::fs::read_dir(space_dir) {
         for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with("session.json.tmp"))
-            {
+            if entry.file_name().to_str().is_some_and(|name| {
+                name.starts_with("session.json.tmp") || name.starts_with("pin.json.tmp")
+            }) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -409,15 +406,9 @@ pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
     let prev_profile = current_profile();
     let path = dir.join(PROFILE_FILE);
     std::fs::create_dir_all(dir).map_err(|_| "无法创建应用数据目录".to_string())?;
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?)
-        .and_then(|_| std::fs::rename(&temp, &path))
+    let payload = serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?;
+    crate::session::write_file_atomic_secure(&path, payload.as_bytes())
         .map_err(|_| "无法保存数据源配置".to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
     for space in &profile.spaces {
         let was_locked = prev_profile
             .as_ref()

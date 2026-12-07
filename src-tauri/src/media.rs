@@ -225,8 +225,27 @@ fn cover_disk_enabled_for_current_space() -> bool {
     !crate::space::current_space().is_some_and(|s| s.locked)
 }
 
-fn cover_cache_key_hex(url: &str) -> String {
-    let digest = Sha256::digest(url.as_bytes());
+fn cover_cache_key_hex(
+    space_id: &str,
+    decrypt_cfg: Option<&DecryptKeyIv>,
+    url: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update((space_id.len() as u64).to_le_bytes());
+    hasher.update(space_id.as_bytes());
+    match decrypt_cfg {
+        Some((key, iv)) => {
+            hasher.update([1u8]);
+            hasher.update(key);
+            hasher.update(iv);
+        }
+        None => {
+            hasher.update([0u8]);
+        }
+    }
+    hasher.update((url.len() as u64).to_le_bytes());
+    hasher.update(url.as_bytes());
+    let digest = hasher.finalize();
     let mut out = String::with_capacity(digest.len() * 2);
     for b in digest {
         let _ = write!(&mut out, "{b:02x}");
@@ -521,30 +540,34 @@ fn image_kind(buf: &[u8]) -> Option<&'static str> {
 
 /// 取封面：命中缓存直接返回，否则经 Single-Flight 去重后走 Image 并发通道下载并按需解密。
 pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaNetError> {
-    if let Some(hit) = cache_get(&IMG_CACHE, url) {
+    let space_id = crate::space::active_space_id();
+    let captured_epoch = crate::api::current_space_epoch();
+    let allow_disk = cover_disk_enabled_for_current_space();
+    let decrypt_cfg = image_decryption_config();
+    let cache_key = cover_cache_key_hex(&space_id, decrypt_cfg.as_ref(), url);
+    if let Some(hit) = cache_get(&IMG_CACHE, &cache_key) {
         let kind = image_kind(&hit).unwrap_or("image/jpeg");
         return Ok((kind.to_string(), hit));
     }
     let url_owned = url.to_string();
-    let decrypt_cfg = image_decryption_config();
     IMG_FLIGHT
-        .run(url_owned.clone(), move || async move {
-            if let Some(hit) = cache_get(&IMG_CACHE, &url_owned) {
+        .run(cache_key.clone(), move || async move {
+            if let Some(hit) = cache_get(&IMG_CACHE, &cache_key) {
                 let kind = image_kind(&hit).unwrap_or("image/jpeg");
                 return Ok((kind.to_string(), hit));
             }
-            let disk_dir = cover_disk_enabled_for_current_space()
-                .then(cover_disk_dir)
-                .flatten();
-            let key_hex = disk_dir.as_ref().map(|_| cover_cache_key_hex(&url_owned));
-            if let (Some(dir), Some(hex)) = (disk_dir.clone(), key_hex.clone()) {
+            let disk_dir = allow_disk.then(cover_disk_dir).flatten();
+            if let Some(dir) = disk_dir.clone() {
+                let hex = cache_key.clone();
                 if let Ok(Some(disk_bytes)) =
                     tokio::task::spawn_blocking(move || disk_cover_read(&dir, &hex)).await
                 {
                     let kind = image_kind(&disk_bytes).unwrap_or("image/jpeg").to_string();
                     let byte_len = disk_bytes.len();
                     let arc = Arc::new(disk_bytes);
-                    cache_put(&IMG_CACHE, url_owned, arc.clone(), byte_len);
+                    if crate::api::current_space_epoch() == captured_epoch {
+                        cache_put(&IMG_CACHE, cache_key, arc.clone(), byte_len);
+                    }
                     return Ok((kind, arc));
                 }
             }
@@ -562,14 +585,21 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
             let kind = sniffed.unwrap_or("image/jpeg").to_string();
             let byte_len = plain.len();
             let arc = Arc::new(plain);
-            cache_put(&IMG_CACHE, url_owned, arc.clone(), byte_len);
-            if sniffed.is_some() {
-                if let (Some(dir), Some(hex)) = (disk_dir, key_hex) {
-                    let arc_disk = arc.clone();
-                    // 后台异步落盘，避免磁盘 I/O 或 LRU 扫描阻塞首屏封面返回。
-                    drop(tokio::task::spawn_blocking(move || {
-                        disk_cover_write_atomic(&dir, &hex, &arc_disk, IMG_DISK_MAX_BYTES);
-                    }));
+            if crate::api::current_space_epoch() == captured_epoch {
+                cache_put(&IMG_CACHE, cache_key.clone(), arc.clone(), byte_len);
+                if allow_disk && sniffed.is_some() {
+                    if let Some(dir) = disk_dir {
+                        let arc_disk = arc.clone();
+                        // 后台异步落盘，避免磁盘 I/O 或 LRU 扫描阻塞首屏封面返回。
+                        drop(tokio::task::spawn_blocking(move || {
+                            disk_cover_write_atomic(
+                                &dir,
+                                &cache_key,
+                                &arc_disk,
+                                IMG_DISK_MAX_BYTES,
+                            );
+                        }));
+                    }
                 }
             }
             Ok((kind, arc))
@@ -944,13 +974,6 @@ async fn prewarm_bounded_resource(target: &str, origin: &str) {
     if !resp.status().is_success() {
         return;
     }
-    if resp
-        .content_length()
-        .is_some_and(|len| len > SEG_CACHE_MAX_BYTES as u64)
-    {
-        return;
-    }
-
     let upstream_ctype = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -964,17 +987,23 @@ async fn prewarm_bounded_resource(target: &str, origin: &str) {
     } else {
         SEG_CACHE_MAX_BYTES
     };
+    if resp
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return;
+    }
     let cap = resp
         .content_length()
-        .map(|n| (n as usize).min(max_bytes))
-        .unwrap_or(0);
+        .and_then(|n| usize::try_from(n).ok())
+        .map_or(0, |n| n.min(max_bytes).min(64 * 1024));
     let mut buf = Vec::with_capacity(cap);
     let mut stream = resp.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
         let Ok(chunk) = chunk_res else {
             return;
         };
-        if buf.len() + chunk.len() > max_bytes {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
             return;
         }
         buf.extend_from_slice(&chunk);
@@ -2540,7 +2569,11 @@ pub(crate) mod tests {
 
         // 验证后台异步原子落盘（存在 .img 且无残留 .tmp）
         let disk_dir = cover_disk_dir().unwrap();
-        let hex = cover_cache_key_hex(&cover_url);
+        let hex = cover_cache_key_hex(
+            &crate::space::active_space_id(),
+            image_decryption_config().as_ref(),
+            &cover_url,
+        );
         let disk_file = disk_dir.join(format!("{hex}.img"));
         for _ in 0..200 {
             if disk_file.is_file() {
@@ -2601,5 +2634,22 @@ pub(crate) mod tests {
         assert!(new_p.exists());
 
         server.abort();
+    }
+
+    #[test]
+    fn cover_cache_key_hex_isolates_spaces_and_decrypt_keys() {
+        let url = "https://cdn.example/cover.jpg";
+        let key_a: DecryptKeyIv = (*b"0123456789abcdef", *b"fedcba9876543210");
+        let key_b: DecryptKeyIv = (*b"abcdef0123456789", *b"fedcba9876543210");
+
+        let default_plain = cover_cache_key_hex("default", None, url);
+        let private_plain = cover_cache_key_hex("private", None, url);
+        let private_key_a = cover_cache_key_hex("private", Some(&key_a), url);
+        let private_key_b = cover_cache_key_hex("private", Some(&key_b), url);
+
+        assert_eq!(default_plain, cover_cache_key_hex("default", None, url));
+        assert_ne!(default_plain, private_plain);
+        assert_ne!(private_plain, private_key_a);
+        assert_ne!(private_key_a, private_key_b);
     }
 }

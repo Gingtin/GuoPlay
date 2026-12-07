@@ -149,6 +149,16 @@ pub fn reset_space_bases_for_profile_import(app_data_dir: &std::path::Path) {
             if dir.is_dir() {
                 let _ = std::fs::remove_file(dir.join("line_base.txt"));
                 let _ = std::fs::remove_file(dir.join("line_base.json.tmp"));
+                if let Ok(files) = std::fs::read_dir(&dir) {
+                    for f in files.flatten() {
+                        if f.file_name()
+                            .to_str()
+                            .is_some_and(|n| n.starts_with("line_base.txt.tmp"))
+                        {
+                            let _ = std::fs::remove_file(f.path());
+                        }
+                    }
+                }
             }
         }
     }
@@ -172,12 +182,8 @@ fn set_normalized_base(next: String) -> Result<(String, String), String> {
         .unwrap_or_else(|e| e.into_inner())
         .clone()
     {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let temp = path.with_extension("json.tmp");
-        let _ = std::fs::write(&temp, json!({ "base": next }).to_string())
-            .and_then(|_| std::fs::rename(&temp, &path));
+        let payload = json!({ "base": next }).to_string();
+        let _ = crate::session::write_file_atomic_secure(&path, payload.as_bytes());
     }
     if previous != next {
         crate::playback_log::record(
@@ -1622,17 +1628,23 @@ pub async fn fetch_bytes_lane(
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
+        if resp
+            .content_length()
+            .is_some_and(|n| n > MAX_BUFFERED_MEDIA_BYTES as u64)
+        {
+            return Err(MediaNetError::Upstream("响应体积超出缓冲上限".to_string()));
+        }
         let cap = resp
             .content_length()
-            .map(|n| (n as usize).min(MAX_BUFFERED_MEDIA_BYTES))
-            .unwrap_or(0);
+            .and_then(|n| usize::try_from(n).ok())
+            .map_or(0, |n| n.min(MAX_BUFFERED_MEDIA_BYTES).min(64 * 1024));
         let mut out = Vec::with_capacity(cap);
         while let Some(chunk) = resp
             .chunk()
             .await
             .map_err(|e| MediaNetError::Upstream(err_text(&e)))?
         {
-            if out.len() + chunk.len() > MAX_BUFFERED_MEDIA_BYTES {
+            if out.len().saturating_add(chunk.len()) > MAX_BUFFERED_MEDIA_BYTES {
                 return Err(MediaNetError::Upstream("响应体积超出缓冲上限".to_string()));
             }
             out.extend_from_slice(&chunk);

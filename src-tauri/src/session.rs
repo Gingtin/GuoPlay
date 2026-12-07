@@ -2,10 +2,49 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+
+static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 以独占临时文件（Unix `0o600`）+ 原子替换写盘，失败时清理残留临时文件。
+pub(crate) fn write_file_atomic_secure(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!("{file_name}.tmp.{}.{seq}", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_res = opts.open(&temp).and_then(|mut file| {
+        file.write_all(data)?;
+        file.sync_all()
+    });
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -19,16 +58,20 @@ pub struct Session {
     pub user: serde_json::Value,
 }
 
+#[derive(Default)]
+struct SessionState {
+    file: Option<PathBuf>,
+    current: Session,
+}
+
 pub struct SessionStore {
-    pub file: Mutex<Option<PathBuf>>,
-    pub current: Mutex<Session>,
+    state: Mutex<SessionState>,
 }
 
 impl SessionStore {
     pub fn new() -> Self {
         Self {
-            file: Mutex::new(None),
-            current: Mutex::new(Session::default()),
+            state: Mutex::new(SessionState::default()),
         }
     }
 
@@ -38,67 +81,52 @@ impl SessionStore {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        *lock_unpoisoned(&self.current) = Session::default();
+        let mut loaded = Session::default();
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(sess) = serde_json::from_str::<Session>(&text) {
-                *lock_unpoisoned(&self.current) = sess;
+                loaded = sess;
             }
         }
-        *lock_unpoisoned(&self.file) = Some(path);
+        let mut state = lock_unpoisoned(&self.state);
+        state.current = loaded;
+        state.file = Some(path);
     }
 
     pub fn token(&self, origin: &str) -> Option<String> {
-        let cur = lock_unpoisoned(&self.current);
-        (cur.origin == origin && !cur.token.is_empty()).then(|| cur.token.clone())
+        let state = lock_unpoisoned(&self.state);
+        (state.current.origin == origin && !state.current.token.is_empty())
+            .then(|| state.current.token.clone())
     }
 
     pub fn user(&self, origin: &str) -> serde_json::Value {
-        let cur = lock_unpoisoned(&self.current);
-        if cur.origin == origin && !cur.token.is_empty() {
-            cur.user.clone()
+        let state = lock_unpoisoned(&self.state);
+        if state.current.origin == origin && !state.current.token.is_empty() {
+            state.current.user.clone()
         } else {
             serde_json::Value::Null
         }
     }
 
     pub fn set(&self, origin: &str, token: String, user: serde_json::Value) {
-        {
-            let mut cur = lock_unpoisoned(&self.current);
-            cur.origin = origin.to_string();
-            cur.token = token;
-            cur.user = user;
-        }
-        self.persist();
+        let mut state = lock_unpoisoned(&self.state);
+        state.current.origin = origin.to_string();
+        state.current.token = token;
+        state.current.user = user;
+        Self::persist_locked(&state);
     }
 
     pub fn clear(&self) {
-        {
-            let mut cur = lock_unpoisoned(&self.current);
-            cur.token.clear();
-            cur.origin.clear();
-            cur.user = serde_json::Value::Null;
-        }
-        self.persist();
+        let mut state = lock_unpoisoned(&self.state);
+        state.current.token.clear();
+        state.current.origin.clear();
+        state.current.user = serde_json::Value::Null;
+        Self::persist_locked(&state);
     }
 
-    fn persist(&self) {
-        let snapshot = lock_unpoisoned(&self.current).clone();
-        if let Some(path) = lock_unpoisoned(&self.file).as_ref() {
-            if let Ok(text) = serde_json::to_string_pretty(&snapshot) {
-                if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let temp = path.with_extension("json.tmp");
-                if std::fs::write(&temp, text)
-                    .and_then(|_| std::fs::rename(&temp, path))
-                    .is_ok()
-                {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-                    }
-                }
+    fn persist_locked(state: &SessionState) {
+        if let Some(path) = state.file.as_ref() {
+            if let Ok(text) = serde_json::to_string_pretty(&state.current) {
+                let _ = write_file_atomic_secure(path, text.as_bytes());
             }
         }
     }
@@ -186,7 +214,7 @@ mod tests {
     #[test]
     fn legacy_sessions_are_not_assigned_to_current_line() {
         let store = SessionStore::new();
-        *store.current.lock().unwrap() =
+        store.state.lock().unwrap().current =
             serde_json::from_str(r#"{"token":"legacy","user":{"id":1}}"#).unwrap();
         assert_eq!(store.token("https://line-a.example"), None);
         assert!(store.user("https://line-a.example").is_null());

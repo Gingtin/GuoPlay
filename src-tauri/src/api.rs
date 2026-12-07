@@ -10,6 +10,17 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+static SPACE_SWITCH_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+static SPACE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn current_space_epoch() -> u64 {
+    SPACE_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn bump_space_epoch() -> u64 {
+    SPACE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
+}
+
 pub struct Api {
     pub session: SessionStore,
 }
@@ -110,10 +121,12 @@ pub async fn source_profile_import(
     state: State<'_, Api>,
     text: String,
 ) -> Result<Value, String> {
+    let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let previous_base = base();
     let had_session = state.session.token(&previous_base).is_some();
     crate::source_profile::import_json(&dir, &text)?;
+    bump_space_epoch();
     state.session.clear();
     crate::session::reset_spaces_for_profile_import(&dir);
     crate::space::reset_to_default();
@@ -138,6 +151,7 @@ pub async fn space_switch(
     space_id: String,
     pin: Option<String>,
 ) -> Result<Value, String> {
+    let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
     crate::space::validate_switch(&space_id, pin.as_deref())?;
     let previous_id = crate::space::active_space_id();
     if previous_id == space_id {
@@ -146,6 +160,7 @@ pub async fn space_switch(
     let previous_base = base();
     let had_session = state.session.token(&previous_base).is_some();
     crate::space::activate(&space_id)?;
+    bump_space_epoch();
     clear_prewarm_cache();
     state.bind_space_runtime()?;
     let next = base();
@@ -462,6 +477,20 @@ fn request_ios_orientation(landscape: bool) {
         let msg1_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
             std::mem::transmute(objc_msgSend as *const ());
 
+        struct ObjcReleaseGuard {
+            ptr: *mut c_void,
+            sel_release: *mut c_void,
+            msg1_void: unsafe extern "C" fn(*mut c_void, *mut c_void),
+        }
+
+        impl Drop for ObjcReleaseGuard {
+            fn drop(&mut self) {
+                if !self.ptr.is_null() {
+                    (self.msg1_void)(self.ptr, self.sel_release);
+                }
+            }
+        }
+
         // 1. iOS 16+ UIWindowScene.requestGeometryUpdateWithPreferences:errorHandler:
         // UIInterfaceOrientationMaskPortrait = 1 << 1 = 2
         // UIInterfaceOrientationMaskLandscapeRight = 1 << 3 = 8
@@ -471,11 +500,17 @@ fn request_ios_orientation(landscape: bool) {
         if !prefs_cls.is_null() && !app_cls.is_null() {
             let sel_alloc = sel_registerName(b"alloc\0".as_ptr() as *const c_char);
             let sel_init = sel_registerName(b"initWithInterfaceOrientations:\0".as_ptr() as *const c_char);
+            let sel_release = sel_registerName(b"release\0".as_ptr() as *const c_char);
             let raw_prefs = msg0(prefs_cls, sel_alloc);
             let prefs = if !raw_prefs.is_null() {
                 msg1_usize(raw_prefs, sel_init, mask)
             } else {
                 std::ptr::null_mut()
+            };
+            let _prefs_guard = ObjcReleaseGuard {
+                ptr: prefs,
+                sel_release,
+                msg1_void,
             };
 
             let sel_shared = sel_registerName(b"sharedApplication\0".as_ptr() as *const c_char);
@@ -493,27 +528,25 @@ fn request_ios_orientation(landscape: bool) {
                             b"requestGeometryUpdateWithPreferences:errorHandler:\0".as_ptr() as *const c_char,
                         );
                         let sel_responds = sel_registerName(b"respondsToSelector:\0".as_ptr() as *const c_char);
-                        let msg_responds: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool =
-                            std::mem::transmute(objc_msgSend as *const ());
+                        let msg_responds: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                        ) -> std::os::raw::c_schar = std::mem::transmute(objc_msgSend as *const ());
                         let count = msg0_usize(arr, sel_count);
                         let mut updated = false;
                         for i in 0..count {
                             let scene = msg1_usize(arr, sel_at, i);
-                            if !scene.is_null() && msg_responds(scene, sel_responds, sel_req) {
+                            if !scene.is_null() && msg_responds(scene, sel_responds, sel_req) != 0 {
                                 msg2_ptr(scene, sel_req, prefs, std::ptr::null_mut());
                                 updated = true;
                             }
                         }
-                        let sel_release = sel_registerName(b"release\0".as_ptr() as *const c_char);
-                        msg1_void(prefs, sel_release);
                         if updated {
                             return;
                         }
                     }
                 }
-            } else if !prefs.is_null() {
-                let sel_release = sel_registerName(b"release\0".as_ptr() as *const c_char);
-                msg1_void(prefs, sel_release);
             }
         }
 
@@ -587,6 +620,7 @@ pub async fn api_login(
 ) -> Result<Value, String> {
     let origin = state.rest_pool_origin()?;
     let request_space = crate::space::active_space_id();
+    let request_epoch = current_space_epoch();
     let data = edge(
         &origin,
         "POST",
@@ -601,7 +635,10 @@ pub async fn api_login(
         .ok_or_else(|| "登录返回缺少 token".to_string())?
         .to_string();
     let user = data.get("user").cloned().unwrap_or(Value::Null);
-    if crate::space::active_space_id() != request_space || base() != origin {
+    if current_space_epoch() != request_epoch
+        || crate::space::active_space_id() != request_space
+        || base() != origin
+    {
         return Err("登录期间空间或线路已变化，请重新登录".into());
     }
     state.session.set(&origin, token, user.clone());

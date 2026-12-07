@@ -213,12 +213,38 @@ async fn run_accept_loop(
     token: String,
     base: String,
 ) {
-    let conn_limit = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_PROXY_CONNECTIONS));
+    run_accept_loop_with_limit(listener, port, token, base, MAX_PROXY_CONNECTIONS).await;
+}
+
+async fn run_accept_loop_with_limit(
+    listener: tokio::net::TcpListener,
+    port: u16,
+    token: String,
+    base: String,
+    max_connections: usize,
+) {
+    let conn_limit = std::sync::Arc::new(tokio::sync::Semaphore::new(max_connections));
     loop {
         match listener.accept().await {
             Ok((stream, _addr)) => {
-                let Ok(permit) = conn_limit.clone().acquire_owned().await else {
-                    break;
+                let permit = match conn_limit.clone().try_acquire_owned() {
+                    Ok(permit) => permit,
+                    Err(tokio::sync::TryAcquireError::NoPermits) => {
+                        tokio::spawn(async move {
+                            use tokio::io::AsyncWriteExt;
+                            let mut stream = stream;
+                            let _ = tokio::time::timeout(
+                                Duration::from_secs(2),
+                                stream.write_all(
+                                    b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                                ),
+                            )
+                            .await;
+                            let _ = stream.shutdown().await;
+                        });
+                        continue;
+                    }
+                    Err(tokio::sync::TryAcquireError::Closed) => break,
                 };
                 let _ = stream.set_nodelay(true);
                 let token = token.clone();
@@ -235,12 +261,15 @@ async fn run_accept_loop(
                             )
                         }
                     });
-                    let _ = http1::Builder::new()
-                        .timer(TokioTimer::new())
-                        .keep_alive(true)
-                        .header_read_timeout(Duration::from_secs(10))
-                        .serve_connection(io, service)
-                        .await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(60),
+                        http1::Builder::new()
+                            .timer(TokioTimer::new())
+                            .keep_alive(true)
+                            .header_read_timeout(Duration::from_secs(10))
+                            .serve_connection(io, service),
+                    )
+                    .await;
                 });
             }
             Err(_) => {
@@ -295,6 +324,14 @@ fn plain_response(status: StatusCode, msg: &'static [u8]) -> Response<ProxyBody>
         })
 }
 
+fn close_plain_response(status: StatusCode, msg: &'static [u8]) -> Response<ProxyBody> {
+    let mut resp = plain_response(status, msg);
+    resp.headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    apply_security_and_cors_headers(&mut resp, None);
+    resp
+}
+
 fn apply_security_and_cors_headers(
     resp: &mut Response<ProxyBody>,
     verified_origin: Option<&str>,
@@ -345,31 +382,24 @@ async fn handle_http_request<B>(
 
     // 1) Host 精确校验：阻断 DNS Rebinding
     if !verify_host(host.as_deref(), expected_port) {
-        let mut resp = plain_response(StatusCode::FORBIDDEN, b"host denied");
-        apply_security_and_cors_headers(&mut resp, None);
-        return resp;
+        return close_plain_response(StatusCode::FORBIDDEN, b"host denied");
     }
 
     // 2) 仅允许 GET / HEAD / OPTIONS
     if !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        let mut resp = plain_response(StatusCode::METHOD_NOT_ALLOWED, b"method not allowed");
+        let mut resp = close_plain_response(StatusCode::METHOD_NOT_ALLOWED, b"method not allowed");
         resp.headers_mut()
             .insert(header::ALLOW, HeaderValue::from_static("GET, HEAD, OPTIONS"));
-        apply_security_and_cors_headers(&mut resp, None);
         return resp;
     }
 
     // 3) 路径首段 Token 恒定时间校验（在解析任何 query 前 fail-closed）
     let uri = req.uri();
     let Some((candidate_token, route)) = parse_token_and_route(uri.path()) else {
-        let mut resp = plain_response(StatusCode::FORBIDDEN, b"forbidden");
-        apply_security_and_cors_headers(&mut resp, None);
-        return resp;
+        return close_plain_response(StatusCode::FORBIDDEN, b"forbidden");
     };
     if !verify_token_ct(candidate_token, expected_token) {
-        let mut resp = plain_response(StatusCode::FORBIDDEN, b"forbidden");
-        apply_security_and_cors_headers(&mut resp, None);
-        return resp;
+        return close_plain_response(StatusCode::FORBIDDEN, b"forbidden");
     }
 
     // 4) Origin 白名单校验（无条件执行，不随 strict_security 放宽）
@@ -379,9 +409,7 @@ async fn handle_http_request<B>(
                 "security.origin_denied",
                 serde_json::json!({ "origin_null": origin == "null" }),
             );
-            let mut resp = plain_response(StatusCode::FORBIDDEN, b"origin denied");
-            apply_security_and_cors_headers(&mut resp, None);
-            return resp;
+            return close_plain_response(StatusCode::FORBIDDEN, b"origin denied");
         }
     }
     let verified_origin = request_origin.as_deref();
@@ -640,14 +668,60 @@ mod tests {
         assert_eq!(r.status(), 400); // missing u
         assert!(r.headers().get("access-control-allow-origin").is_none());
 
-        // 6) 非法 HTTP 方法 -> 405
+        // 6) 非法 HTTP 方法 -> 405 + Connection: close
         let r = client
             .post(format!("http://127.0.0.1:{port}/{token}/hls?u=https://example.com/a.m3u8"))
             .send()
             .await
             .unwrap();
         assert_eq!(r.status(), 405);
+        assert_eq!(r.headers().get("connection").unwrap(), "close");
 
+        // 7) 403 拒绝响应也必须携带 Connection: close
+        let r = client
+            .get(format!("http://127.0.0.1:{port}/wrong_token/hls?u=https://example.com/a.m3u8"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403);
+        assert_eq!(r.headers().get("connection").unwrap(), "close");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn saturated_proxy_returns_503_with_connection_close() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let token = "sat_tok_0123456789abcdef0123456789abcdef0";
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let base = format!("http://127.0.0.1:{port}/{token}");
+        let server = tokio::spawn(async move {
+            run_accept_loop_with_limit(listener, port, token.to_string(), base, 1).await;
+        });
+
+        // 占用唯一的连接许可但不发完整请求
+        let mut holder = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        holder.write_all(b"GET /").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        // 第二条连接应立即收到 503 + Connection: close，而不被阻塞
+        let mut second = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut raw = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), second.read_to_end(&mut raw))
+            .await
+            .unwrap()
+            .unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 503 Service Unavailable"), "{text}");
+        assert!(text.to_ascii_lowercase().contains("connection: close"), "{text}");
+
+        drop(holder);
         server.abort();
     }
 
