@@ -12,6 +12,7 @@
         android:theme="@style/Theme.guoplay_client"
         android:hardwareAccelerated="true"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity

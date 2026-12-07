@@ -21,11 +21,14 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
   private var currentWebView: WebView? = null
@@ -39,6 +42,14 @@ class MainActivity : TauriActivity() {
   private var lastNetworkHandle: Long? = null
   private var lostSinceLastAvailable: Boolean = false
   private var media3Controller: Media3PlayerController? = null
+  private val insetTargets = mutableListOf<View>()
+  private val delayedSyncRunnable = Runnable { syncInsetsToWeb() }
+  private val requestInsetsRunnable = Runnable {
+    if (isFinishing || isDestroyed) return@Runnable
+    ViewCompat.requestApplyInsets(window.decorView)
+    findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
+    currentWebView?.let { ViewCompat.requestApplyInsets(it) }
+  }
 
   private external fun nativeRefreshNetwork()
   private external fun nativeTrimMediaCache()
@@ -79,7 +90,8 @@ class MainActivity : TauriActivity() {
     if (scheme == "tauri" && host == "localhost") return true
     if ((scheme == "http" || scheme == "https") && host == "tauri.localhost") return true
     val isDebug = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    return isDebug && scheme == "http" && uri.port == 1420
+    val isDevHost = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+    return isDebug && scheme == "http" && uri.port == 1420 && isDevHost
   }
 
   private inner class AndroidPlaybackBridge(private val webView: WebView) {
@@ -122,9 +134,9 @@ class MainActivity : TauriActivity() {
         }
       }
     }
-    networkCallback = cb
     try {
       cm.registerDefaultNetworkCallback(cb)
+      networkCallback = cb
     } catch (_: SecurityException) {
     } catch (_: RuntimeException) {
     }
@@ -149,6 +161,9 @@ class MainActivity : TauriActivity() {
 
   private fun attachInsetsListener(target: View?) {
     target ?: return
+    if (!insetTargets.contains(target)) {
+      insetTargets.add(target)
+    }
     ViewCompat.setOnApplyWindowInsetsListener(target) { _, insets ->
       val statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
       val cutout = insets.displayCutout
@@ -182,11 +197,8 @@ class MainActivity : TauriActivity() {
   }
 
   private fun requestAllInsets() {
-    window.decorView.post {
-      ViewCompat.requestApplyInsets(window.decorView)
-      findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
-      currentWebView?.let { ViewCompat.requestApplyInsets(it) }
-    }
+    window.decorView.removeCallbacks(requestInsetsRunnable)
+    window.decorView.post(requestInsetsRunnable)
   }
 
   private fun syncInsetsToWeb() {
@@ -198,7 +210,7 @@ class MainActivity : TauriActivity() {
     currentWebView?.post {
       val wv = currentWebView ?: return@post
       val curUrl = wv.url
-      if (!curUrl.isNullOrBlank() && !isTrustedAppOrigin(curUrl)) return@post
+      if (!isTrustedAppOrigin(curUrl)) return@post
       wv.evaluateJavascript(
         "document.documentElement.style.setProperty('--sat', '${top}px');" +
         "document.documentElement.style.setProperty('--sab', '${bottom}px');" +
@@ -268,8 +280,14 @@ class MainActivity : TauriActivity() {
     }
     media3.attachWebView(webView)
     attachInsetsListener(webView)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val delegate = webView.webViewClient
+    val delegate: WebViewClient? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      webView.webViewClient
+    } else if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_CLIENT)) {
+      WebViewCompat.getWebViewClient(webView)
+    } else {
+      null
+    }
+    if (delegate != null) {
       webView.webViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
           delegate.shouldInterceptRequest(view, request)
@@ -304,6 +322,9 @@ class MainActivity : TauriActivity() {
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false
+          }
           if (delegate.onRenderProcessGone(view, detail)) {
             return true
           }
@@ -323,8 +344,8 @@ class MainActivity : TauriActivity() {
     }
     syncInsetsToWeb()
     requestAllInsets()
-    webView.postDelayed({ syncInsetsToWeb() }, 250)
-    webView.postDelayed({ syncInsetsToWeb() }, 800)
+    webView.postDelayed(delayedSyncRunnable, 250)
+    webView.postDelayed(delayedSyncRunnable, 800)
 
     webView.addJavascriptInterface(AndroidPlaybackBridge(webView), "__GUOPLAY_ANDROID__")
     media3Controller?.let {
@@ -336,6 +357,9 @@ class MainActivity : TauriActivity() {
       domStorageEnabled = true
       useWideViewPort = true
       loadWithOverviewMode = true
+      allowFileAccess = false
+      allowContentAccess = false
+      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     }
     webView.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
   }
@@ -362,6 +386,12 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    window.decorView.removeCallbacks(requestInsetsRunnable)
+    currentWebView?.removeCallbacks(delayedSyncRunnable)
+    for (target in insetTargets) {
+      ViewCompat.setOnApplyWindowInsetsListener(target, null)
+    }
+    insetTargets.clear()
     media3Controller?.destroy()
     media3Controller = null
     currentWebView = null

@@ -63,6 +63,8 @@ class Media3PlayerController(
   private var player: ExoPlayer? = null
   private var isBoundToParent = false
   private var inPipMode = false
+  private var destroyed = false
+  private var attachStateListener: View.OnAttachStateChangeListener? = null
 
   private var lastBoundsLeftDp = 0f
   private var lastBoundsTopDp = 0f
@@ -181,17 +183,27 @@ class Media3PlayerController(
   }
 
   fun attachWebView(target: WebView) {
+    attachStateListener?.let { prevListener ->
+      webView?.removeOnAttachStateChangeListener(prevListener)
+    }
+    attachStateListener = null
+    destroyed = false
     webView = target
     tryAttachContainerToWebViewParent(target)
     if (!isBoundToParent) {
-      target.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+      val listener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
           tryAttachContainerToWebViewParent(target)
           target.removeOnAttachStateChangeListener(this)
+          if (attachStateListener === this) {
+            attachStateListener = null
+          }
         }
 
         override fun onViewDetachedFromWindow(v: View) = Unit
-      })
+      }
+      attachStateListener = listener
+      target.addOnAttachStateChangeListener(listener)
     }
   }
 
@@ -237,6 +249,9 @@ class Media3PlayerController(
     videoWidth = 0
     videoHeight = 0
     lastBoundsVisible = false
+    if (inPipMode && !isInPipSystemMode()) {
+      inPipMode = false
+    }
     webView?.visibility = View.VISIBLE
     container.visibility = View.GONE
     player?.let { p ->
@@ -250,6 +265,13 @@ class Media3PlayerController(
   }
 
   fun destroy() {
+    destroyed = true
+    mainHandler.removeCallbacksAndMessages(null)
+    attachStateListener?.let { listener ->
+      webView?.removeOnAttachStateChangeListener(listener)
+    }
+    attachStateListener = null
+    inPipMode = false
     release()
     (container.parent as? ViewGroup)?.removeView(container)
     isBoundToParent = false
@@ -407,12 +429,15 @@ class Media3PlayerController(
   }
 
   private fun emitEvent(type: String, payload: JSONObject = JSONObject()) {
+    if (destroyed) return
     val target = webView ?: return
     val jsonStr = payload.toString()
     val js = "window.__guoplayMedia3Event?.(${JSONObject.quote(type)}, ${JSONObject.quote(jsonStr)});"
     runOnUi {
-      if (isTrustedOrigin(target.url)) {
-        target.evaluateJavascript(js, null)
+      val current = webView ?: return@runOnUi
+      if (destroyed || current !== target) return@runOnUi
+      if (isTrustedOrigin(current.url)) {
+        current.evaluateJavascript(js, null)
       }
     }
   }
@@ -426,7 +451,9 @@ class Media3PlayerController(
   }
 
   private fun runTrustedUi(block: () -> Unit) {
+    if (destroyed) return
     mainHandler.post {
+      if (destroyed || activity.isFinishing || activity.isDestroyed) return@post
       val target = webView ?: return@post
       if (!isTrustedOrigin(target.url)) return@post
       block()
@@ -434,6 +461,7 @@ class Media3PlayerController(
   }
 
   private fun enterPipOnUi(): Boolean {
+    if (destroyed || activity.isFinishing || activity.isDestroyed) return false
     val target = webView ?: return false
     if (!isTrustedOrigin(target.url)) return false
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
