@@ -29,6 +29,8 @@ if (!g.window) {
 }
 
 const { loadPersist, resolveInitialMuted, useStore } = await import("../src/store");
+const { api } = await import("../src/api");
+const { queryKeys } = await import("../src/queries");
 
 const LS_KEY = (spaceId = "default") => `guoplay_space_${spaceId}_state`;
 const results: string[] = [];
@@ -201,5 +203,98 @@ check("space switching isolates favorites, history, search history and skip rule
   assert.ok(localStorage.getItem(LS_KEY("default")));
   assert.ok(localStorage.getItem(LS_KEY("private")));
 });
+
+// 5. Cross-space backup import rejection and truncated count accuracy
+check("importUserData rejects mismatched spaceId and counts only retained items after 2000-cap slice", () => {
+  localStorage.clear();
+  const profile: SourceProfileState = {
+    configured: true,
+    activeSpaceId: "default",
+    spaces: [
+      { id: "default", name: "默认片库", uiMode: "hall", theme: "dark", locked: false, pinSet: false, providerType: "standard-content", lineCount: 1 },
+      { id: "private", name: "隐私空间", uiMode: "feed", theme: "amoled", locked: true, pinSet: true, providerType: "standard-content", lineCount: 1 },
+    ],
+  };
+  useStore.getState().applySourceProfile(profile, { force: true });
+  useStore.setState({ favs: [1], follows: [2], history: [], searchHist: [], skipRules: {} });
+
+  const mismatch = useStore.getState().importUserData(JSON.stringify({
+    version: 1,
+    spaceId: "private",
+    favs: [999],
+    follows: [888],
+  }));
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.count, 0);
+  assert.ok(typeof mismatch.error === "string" && mismatch.error.includes("private"));
+  assert.deepEqual(useStore.getState().favs, [1]);
+  assert.deepEqual(useStore.getState().follows, [2]);
+
+  const sameSpace = useStore.getState().importUserData(JSON.stringify({
+    version: 1,
+    spaceId: "default",
+    favs: [10],
+  }));
+  assert.deepEqual(sameSpace, { ok: true, count: 1 });
+  assert.deepEqual(useStore.getState().favs, [10, 1]);
+
+  useStore.setState({ favs: [9999], follows: [] });
+  const largeFavs = Array.from({ length: 2005 }, (_, i) => i + 1);
+  const largeFollows = Array.from({ length: 2003 }, (_, i) => i + 1);
+  const capRes = useStore.getState().importUserData({ favs: largeFavs, follows: largeFollows });
+  assert.equal(capRes.ok, true);
+  assert.equal(useStore.getState().favs.length, 2000);
+  assert.equal(useStore.getState().follows.length, 2000);
+  assert.equal(capRes.count, 4000);
+});
+
+// 6. switchSpace advances spaceId/sourceEpoch/lineBase synchronously and ignores stale lineState responses
+const origSpaceSwitch = api.spaceSwitch;
+const origLineState = api.lineState;
+try {
+  const spaces: SourceProfileState["spaces"] = [
+    { id: "default", name: "默认片库", uiMode: "hall", theme: "dark", locked: false, pinSet: false, providerType: "standard-content", baseUrl: "https://def.example", lineCount: 1 },
+    { id: "private", name: "隐私空间", uiMode: "feed", theme: "amoled", locked: true, pinSet: true, providerType: "standard-content", baseUrl: "https://priv.example", lineCount: 1 },
+  ];
+  useStore.getState().applySourceProfile({ configured: true, activeSpaceId: "default", spaces }, { force: true, lineBase: "https://def.example" });
+  const epochBefore = useStore.getState().sourceEpoch;
+
+  let resolveLinePrivate!: (v: { base: string; default: string; fixed: [] }) => void;
+  let lineCall = 0;
+  api.spaceSwitch = async (id: string) => ({ configured: true, activeSpaceId: id, spaces });
+  api.lineState = () => {
+    lineCall += 1;
+    if (lineCall === 1) {
+      return new Promise((resolve) => { resolveLinePrivate = resolve; });
+    }
+    return Promise.resolve({ base: "https://def-fresh.example", default: "https://def-fresh.example", fixed: [] });
+  };
+
+  const p1 = useStore.getState().switchSpace("private", "2468");
+  // Wait for api.spaceSwitch microtask to settle so applySourceProfile executes synchronously before lineState resolves
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(useStore.getState().activeSpaceId, "private");
+  assert.equal(useStore.getState().sourceEpoch, epochBefore + 1);
+  assert.equal(useStore.getState().lineBase, "https://priv.example");
+  const privKey = queryKeys.feed(1, 20);
+  assert.equal(privKey[1], "private");
+  assert.equal(privKey[2], epochBefore + 1);
+
+  // Switch back to default before private's slow lineState resolves
+  await useStore.getState().switchSpace("default");
+  assert.equal(useStore.getState().activeSpaceId, "default");
+  assert.equal(useStore.getState().lineBase, "https://def-fresh.example");
+
+  // Resolving stale private lineState must NOT overwrite current default space's lineBase
+  resolveLinePrivate({ base: "https://stale-priv.example", default: "https://stale-priv.example", fixed: [] });
+  await p1;
+  assert.equal(useStore.getState().activeSpaceId, "default");
+  assert.equal(useStore.getState().lineBase, "https://def-fresh.example");
+  results.push("switchSpace synchronously advances scope and drops stale lineState");
+} finally {
+  api.spaceSwitch = origSpaceSwitch;
+  api.lineState = origLineState;
+}
 
 console.log(JSON.stringify({ passed: results.length, failed: 0, checks: results }));

@@ -16,7 +16,7 @@ import {
   type SpaceChangedEvent,
 } from "./api";
 import { isStrictSecurity, setStrictSecurity as setHtmlStrictSecurity } from "./html";
-import { clearContentCaches, clearLineScopedCaches, setActiveLineKey, setActiveSpaceKey } from "./queries";
+import { cancelContentQueries, clearContentCaches, clearLineScopedCaches, setActiveLineKey, setActiveSourceEpoch, setActiveSpaceKey } from "./queries";
 import { playbackProgressStore } from "./playbackStore";
 import type { User } from "./types";
 
@@ -143,12 +143,18 @@ function normalizeHistory(raw: unknown): WatchProgress[] {
   const out: WatchProgress[] = [];
   raw.forEach((item, i) => {
     if (typeof item === "number") {
-      out.push({ id: item, ep: 1, t: 0, dur: 0, at: Date.now() - i });
+      if (Number.isFinite(item) && item > 0) {
+        out.push({ id: item, ep: 1, t: 0, dur: 0, at: Date.now() - i });
+      }
       return;
     }
     const h = item as Partial<WatchProgress> | null;
-    if (h && typeof h.id === "number") {
-      out.push({ id: h.id, ep: Number(h.ep) || 1, t: Number(h.t) || 0, dur: Number(h.dur) || 0, at: Number(h.at) || Date.now() - i });
+    if (h && typeof h.id === "number" && Number.isFinite(h.id) && h.id > 0) {
+      const ep = typeof h.ep === "number" && Number.isFinite(h.ep) && h.ep >= 1 ? Math.floor(h.ep) : 1;
+      const t = typeof h.t === "number" && Number.isFinite(h.t) && h.t >= 0 ? h.t : 0;
+      const dur = typeof h.dur === "number" && Number.isFinite(h.dur) && h.dur >= 0 ? h.dur : 0;
+      const at = typeof h.at === "number" && Number.isFinite(h.at) && h.at > 0 ? h.at : Date.now() - i;
+      out.push({ id: h.id, ep, t, dur, at });
     }
   });
   return out;
@@ -189,19 +195,27 @@ export function loadPersist(spaceId = activePersistSpaceId): Persist {
   }
 }
 
-let persistMirror: { spaceId: string; value: Persist } | null = null;
+let persistMirror: { spaceId: string; value: Persist; stored: boolean } | null = null;
 
 function savePersist(p: Partial<Persist>, spaceId = activePersistSpaceId) {
   try {
     const key = spaceStorageKey(spaceId);
     const hasStored = localStorage.getItem(key) !== null;
-    const mirrored = persistMirror?.spaceId === spaceId ? persistMirror.value : null;
-    const current = !hasStored && !mirrored
-      ? (spaceId === "default" ? { ...DEFAULTS, ...loadPersist(spaceId) } : { ...DEFAULTS })
-      : (mirrored ?? loadPersist(spaceId));
+    const mirrored = persistMirror?.spaceId === spaceId ? persistMirror : null;
+    const current = hasStored
+      ? (mirrored?.value ?? loadPersist(spaceId))
+      : mirrored && !mirrored.stored
+        ? mirrored.value
+        : (spaceId === "default" ? { ...DEFAULTS, ...loadPersist(spaceId) } : { ...DEFAULTS });
     const next: Persist = { ...current, ...p };
-    persistMirror = { spaceId, value: next };
-    localStorage.setItem(key, JSON.stringify(next));
+    let stored = false;
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+      stored = true;
+    } catch {
+      /* ignore */
+    }
+    persistMirror = { spaceId, value: next, stored };
   } catch {
     /* ignore */
   }
@@ -300,7 +314,7 @@ export type Store = {
   sleepTimerDeadline: number | null;
   setSleepTimer: (m: number | null) => void;
   exportUserData: () => string;
-  importUserData: (raw: string | Record<string, unknown>) => { ok: boolean; count: number };
+  importUserData: (raw: string | Record<string, unknown>) => { ok: boolean; count: number; error?: string };
   volume: number; setVolume: (v: number) => void;
   searchHist: string[]; addSearch: (q: string) => void; clearSearchHist: () => void;
   strictSecurity: boolean; strictSecurityReady: boolean; securityPending: boolean; cliRelaxed: boolean; setStrictSecurity: (on: boolean) => Promise<void>;
@@ -326,7 +340,33 @@ export function useStoreFields<K extends keyof Store>(...keys: K[]): Pick<Store,
 
 let seq = 0;
 let toastSeq = 0;
+let profileRequestSeq = 0;
+let profileTransitionSeq = 0;
 const initialPersist = loadPersist();
+
+async function applyProfileTransition(
+  get: () => Store,
+  profile: SourceProfileState,
+): Promise<SourceProfileSpace | undefined> {
+  cancelContentQueries();
+  const activeSpace = profile.spaces.find((space) => space.id === profile.activeSpaceId);
+  const initialLineBase = activeSpace?.baseUrl || "";
+  get().applySourceProfile(profile, { force: true, lineBase: initialLineBase, bumpEpoch: true });
+  const transitionSeq = profileTransitionSeq;
+  const expectedEpoch = get().sourceEpoch;
+  const line = await api.lineState().catch(() => null);
+  const cur = get();
+  if (
+    transitionSeq === profileTransitionSeq &&
+    cur.sourceEpoch === expectedEpoch &&
+    cur.activeSpaceId === profile.activeSpaceId &&
+    line?.base &&
+    line.base !== cur.lineBase
+  ) {
+    cur.syncActiveLine(line.base, { clearCaches: true });
+  }
+  return activeSpace;
+}
 
 export const useStore: StoreHook = create<Store>((set, get) => ({
   platform: envPlatform,
@@ -349,17 +389,23 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
     const resetRuntime = changedSpace || !!options?.force;
     if (changedSpace) persistSnapshot(previous, previous.activeSpaceId);
     activePersistSpaceId = nextId;
-    setActiveSpaceKey(nextId);
-    const hasLineBase = options?.lineBase !== undefined;
-    const nextLineBase = hasLineBase ? (options?.lineBase ?? "") : previous.lineBase;
-    if (hasLineBase) setActiveLineKey(nextLineBase);
     const nextEpoch = (options?.bumpEpoch ?? resetRuntime) ? previous.sourceEpoch + 1 : previous.sourceEpoch;
-    const persisted = loadPersist(nextId);
+    setActiveSpaceKey(nextId);
+    setActiveSourceEpoch(nextEpoch);
     const space = profile.spaces.find((item) => item.id === nextId);
+    const nextLineBase = options?.lineBase !== undefined
+      ? options.lineBase
+      : changedSpace
+        ? (space?.baseUrl || "")
+        : previous.lineBase;
+    setActiveLineKey(nextLineBase);
+    const persisted = loadPersist(nextId);
     const theme = options?.theme ?? space?.theme ?? readTheme(nextId);
     const homeMode = options?.uiMode ?? space?.uiMode ?? persisted.homeMode ?? "hall";
     const providerType = options?.providerType ?? space?.providerType ?? "";
     if (resetRuntime) {
+      persistMirror = null;
+      profileTransitionSeq += 1;
       void clearContentCaches();
       playbackProgressStore.reset();
     }
@@ -393,26 +439,26 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
     });
     if (resetRuntime && profile.configured && providerType === "rest-pool") {
       void api.me().then((user) => {
-        if (get().activeSpaceId === nextId) set({ user });
+        const cur = get();
+        if (cur.activeSpaceId === nextId && cur.sourceEpoch === nextEpoch) set({ user });
       }).catch(() => {
-        if (get().activeSpaceId === nextId) set({ user: null });
+        const cur = get();
+        if (cur.activeSpaceId === nextId && cur.sourceEpoch === nextEpoch) set({ user: null });
       });
     }
   },
   importSourceProfile: async (text) => {
+    const reqSeq = ++profileRequestSeq;
     const profile = await api.sourceProfileImport(text);
-    const activeSpace = profile.spaces.find((space) => space.id === profile.activeSpaceId);
-    const line = await api.lineState().catch(() => null);
-    const nextLineBase = line?.base || activeSpace?.baseUrl || "";
-    get().applySourceProfile(profile, { force: true, lineBase: nextLineBase, bumpEpoch: true });
+    if (reqSeq !== profileRequestSeq) return profile;
+    await applyProfileTransition(get, profile);
     return profile;
   },
   switchSpace: async (spaceId, pin) => {
+    const reqSeq = ++profileRequestSeq;
     const profile = await api.spaceSwitch(spaceId, pin);
-    const activeSpace = profile.spaces.find((space) => space.id === profile.activeSpaceId);
-    const line = await api.lineState().catch(() => null);
-    const nextLineBase = line?.base || activeSpace?.baseUrl || "";
-    get().applySourceProfile(profile, { force: true, lineBase: nextLineBase, bumpEpoch: true });
+    if (reqSeq !== profileRequestSeq) return;
+    const activeSpace = await applyProfileTransition(get, profile);
     get().toast(`已切换至${activeSpace?.name || "目标空间"}`, "ok");
   },
   setSpacePin: async (spaceId, pin, currentPin) => {
@@ -646,19 +692,30 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       const obj = data as Record<string, unknown>;
       const s = get();
 
+      const backupSpaceId = typeof obj.spaceId === "string" ? obj.spaceId.trim() : "";
+      if (backupSpaceId && backupSpaceId !== s.activeSpaceId) {
+        return {
+          ok: false,
+          count: 0,
+          error: `该备份属于空间「${backupSpaceId}」，无法直接导入当前空间「${s.activeSpaceId}」`,
+        };
+      }
+
       const existingFavSet = new Set(s.favs);
       const rawFavs = Array.isArray(obj.favs)
-        ? obj.favs.filter((x): x is number => typeof x === "number" && Number.isFinite(x))
+        ? obj.favs.filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x > 0)
         : [];
       const addedFavs = Array.from(new Set(rawFavs)).filter((id) => !existingFavSet.has(id));
       const newFavs = [...addedFavs, ...s.favs].slice(0, 2000);
+      const addedFavCount = newFavs.filter((id) => !existingFavSet.has(id)).length;
 
       const existingFollowSet = new Set(s.follows);
       const rawFollows = Array.isArray(obj.follows)
-        ? obj.follows.filter((x): x is number => typeof x === "number" && Number.isFinite(x))
+        ? obj.follows.filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x > 0)
         : [];
       const addedFollows = Array.from(new Set(rawFollows)).filter((uid) => !existingFollowSet.has(uid));
       const newFollows = [...addedFollows, ...s.follows].slice(0, 2000);
+      const addedFollowCount = newFollows.filter((uid) => !existingFollowSet.has(uid)).length;
 
       const existingSearchSet = new Set(s.searchHist);
       const rawSearch = Array.isArray(obj.searchHist)
@@ -701,7 +758,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       const newSkipRules = pruneSkipRules(mergedSkipRules, 100);
       const changedSkipCount = Object.keys(newSkipRules).filter((k) => changedSkipIds.has(Number(k))).length;
 
-      const count = addedFavs.length + addedFollows.length + addedSearchCount + changedHistoryCount + changedSkipCount;
+      const count = addedFavCount + addedFollowCount + addedSearchCount + changedHistoryCount + changedSkipCount;
       if (count > 0) {
         savePersist({
           favs: newFavs,
