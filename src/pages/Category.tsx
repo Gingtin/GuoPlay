@@ -18,8 +18,8 @@ export const CHANNELS = [
 
 /* ================= 分类总览 ================= */
 export default function Category({ wide, active }: { wide: boolean; active: boolean }) {
-  const { push, getProgress, lineBase, sourceProfileReady, sourceConfigured, restPoolAvailable, sourceEpoch } = useStore(
-    useShallow((s) => ({ push: s.push, getProgress: s.getProgress, lineBase: s.lineBase, sourceProfileReady: s.sourceProfileReady, sourceConfigured: s.sourceConfigured, restPoolAvailable: s.restPoolAvailable, sourceEpoch: s.sourceEpoch })),
+  const { push, getProgress, lineBase, sourceProfileReady, sourceConfigured, restPoolAvailable, sourceEpoch, activeSpaceId } = useStore(
+    useShallow((s) => ({ push: s.push, getProgress: s.getProgress, lineBase: s.lineBase, sourceProfileReady: s.sourceProfileReady, sourceConfigured: s.sourceConfigured, restPoolAvailable: s.restPoolAvailable, sourceEpoch: s.sourceEpoch, activeSpaceId: s.activeSpaceId })),
   );
   const lineKey = lineBase || getActiveLineKey();
   const [rows, setRows] = useState<Record<string, VideoCard[]>>({});
@@ -184,7 +184,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
                 <button
                   key={post.id}
                   onClick={() => {
-                    rememberPostHot(lineKey, post.id, post.hot);
+                    rememberPostHot(lineKey, post.id, post.hot, activeSpaceId);
                     push({ kind: "post", id: post.id });
                   }}
                   className="w-[122px] shrink-0 text-left snap-start pressable group">
@@ -245,10 +245,11 @@ function PreviewStatus({ name, loading, error, onRetry }: { name: string; loadin
 
 /* ================= 频道详情页 ================= */
 export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: string; onBack: () => void; wide: boolean }) {
-  const { push, getProgress, lineBase } = useStore(
-    useShallow((s) => ({ push: s.push, getProgress: s.getProgress, lineBase: s.lineBase })),
+  const { push, getProgress, lineBase, sourceEpoch, activeSpaceId } = useStore(
+    useShallow((s) => ({ push: s.push, getProgress: s.getProgress, lineBase: s.lineBase, sourceEpoch: s.sourceEpoch, activeSpaceId: s.activeSpaceId })),
   );
   const lineKey = lineBase || getActiveLineKey();
+  const scopeKey = `${activeSpaceId}|${sourceEpoch}|${lineKey}`;
   const [sort, setSort] = useState<"最新" | "最热" | "高分">("最新");
   const [items, setItems] = useState<VideoCard[]>([]);
   const [page, setPage] = useState(0);
@@ -256,39 +257,58 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const busy = useRef(false);
+  const reqSeqRef = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const loadMore = async () => {
-    if (busy.current || page >= pages) return;
+  const loadMore = useCallback(async (forcePage?: number) => {
+    const next = forcePage ?? (page + 1);
+    if (busy.current || (forcePage === undefined && page >= pages && page > 0)) return;
+    const seq = ++reqSeqRef.current;
     busy.current = true;
     setLoading(true);
     try {
-      const next = page + 1;
       const res = await api.category(cate, next, 20);
+      if (seq !== reqSeqRef.current) return;
       setItems((prev) => {
-        const seen = new Set(prev.map((x) => x.id));
-        return [...prev, ...(res?.items || []).filter((x) => !seen.has(x.id))];
+        const base = next === 1 ? [] : prev;
+        const seen = new Set(base.map((x) => x.id));
+        return [...base, ...(res?.items || []).filter((x) => !seen.has(x.id))];
       });
       setPage(next);
       setPages(res?.pagination?.pages || next);
       setErr(null);
     } catch (e) {
-      setErr((e as Error).message || "加载失败");
+      if (seq === reqSeqRef.current) setErr((e as Error).message || "加载失败");
     } finally {
-      busy.current = false;
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        busy.current = false;
+        setLoading(false);
+      }
     }
-  };
+  }, [cate, page, pages]);
 
-  useEffect(() => { loadMore(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    reqSeqRef.current += 1;
+    busy.current = false;
+    setItems([]);
+    setPage(0);
+    setPages(1);
+    setErr(null);
+    void loadMore(1);
+    return () => {
+      reqSeqRef.current += 1;
+      busy.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cate, scopeKey]);
+
   useEffect(() => {
     const el = sentinel.current;
-    if (!el) return;
-    const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) loadMore(); }, { rootMargin: "600px" });
+    if (!el || err) return;
+    const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) void loadMore(); }, { rootMargin: "600px" });
     io.observe(el);
     return () => io.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pages]);
+  }, [loadMore, err]);
 
   const sorted = [...items].sort((a, b) => {
     if (sort === "最热") return (b.hot || 0) - (a.hot || 0);
@@ -334,7 +354,7 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
             }}
           />
         ) : err ? (
-          <Empty icon={<IGrid size={26} />} title="加载失败" sub={err} action="重试" onAction={loadMore} />
+          <Empty icon={<IGrid size={26} />} title="加载失败" sub={err} action="重试" onAction={() => { void loadMore(1); }} />
         ) : (
           <div className={`grid ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"} gap-3`}>
             {Array.from({ length: wide ? 8 : 6 }).map((_, i) => <SkeletonWaterfallCard key={i} />)}
@@ -342,7 +362,14 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
         )}
         <div ref={sentinel} className="h-10" />
         {loading && sorted.length > 0 && <div className="flex justify-center py-3"><div className="w-6 h-6 spinner" /></div>}
-        {!loading && page >= pages && sorted.length > 0 && (
+        {!loading && err && sorted.length > 0 && (
+          <div className="flex justify-center py-3">
+            <button onClick={() => { void loadMore(); }} className="px-4 h-8 rounded-full bg-s2 border border-line text-[11.5px] text-primary font-semibold pressable">
+              加载更多失败，点击重试
+            </button>
+          </div>
+        )}
+        {!loading && !err && page >= pages && sorted.length > 0 && (
           <div className="text-center text-[10.5px] text-dim py-3">— 已经到底啦 —</div>
         )}
       </div>

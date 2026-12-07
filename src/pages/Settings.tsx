@@ -559,7 +559,8 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               try {
                 const text = JSON.stringify(await api.netDiag(), null, 2);
                 logLine(`[net_diag] ${text}`);
-                await navigator.clipboard?.writeText(text);
+                if (!navigator.clipboard?.writeText) throw new Error("剪贴板不可用，诊断已写入本地日志");
+                await navigator.clipboard.writeText(text);
                 toast("网络诊断结果已复制", "ok");
               } catch (e) {
                 toast((e as Error).message || "诊断失败", "info");
@@ -717,7 +718,15 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
           </div>
 
           <div className="mt-4 divide-y divide-line">
-            <button onClick={() => { navigator.clipboard?.writeText("https://github.com/Gingtin/GuoPlay").then(() => toast("仓库地址已复制", "ok")).catch(() => {}); }}
+            <button onClick={() => {
+              if (!navigator.clipboard?.writeText) {
+                toast("剪贴板不可用，请手动复制仓库地址", "info");
+                return;
+              }
+              navigator.clipboard.writeText("https://github.com/Gingtin/GuoPlay")
+                .then(() => toast("仓库地址已复制", "ok"))
+                .catch(() => toast("复制失败，请手动复制仓库地址", "info"));
+            }}
               className="w-full flex items-center gap-2 py-2.5 text-left pressable">
               <ILink size={15} className="text-mut" />
               <span className="text-[12px] text-on">github.com/Gingtin/GuoPlay</span>
@@ -752,6 +761,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                e.target.value = "";
                 if (!file) return;
                 setSourceFileName(file.name);
                 void file.text().then(setSourceText).catch(() => toast("读取配置文件失败", "info"));
@@ -930,6 +940,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                e.target.value = "";
                 if (!file) return;
                 setImportFileName(file.name);
                 void file.text().then((txt) => {
@@ -957,7 +968,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                   setImportOpen(false);
                   toast(res.count > 0 ? `成功恢复并合并 ${res.count} 条记录` : "备份中无可新增或更新的记录", res.count > 0 ? "ok" : "info");
                 } else {
-                  toast("备份数据解析失败，请检查格式", "info");
+                  toast(res.error || "备份数据解析失败，请检查格式", "info");
                 }
               }}
               className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable"
@@ -983,7 +994,13 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             <button onClick={() => {
               if (!update) return;
               api.openUrl(update.url).catch(() => {
-                navigator.clipboard?.writeText(update.url).then(() => toast("下载地址已复制", "ok")).catch(() => {});
+                if (!navigator.clipboard?.writeText) {
+                  toast("复制失败，请手动复制下方下载地址", "info");
+                  return;
+                }
+                navigator.clipboard.writeText(update.url)
+                  .then(() => toast("下载地址已复制", "ok"))
+                  .catch(() => toast("复制失败，请手动复制下方下载地址", "info"));
               });
             }} className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12.5px] font-semibold text-on-primary pressable">前往下载</button>
           </div>

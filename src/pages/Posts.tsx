@@ -19,8 +19,11 @@ const FONT_OPTIONS: { size: ArticleFontSize; label: string }[] = [
 
 /* ================= 吃瓜列表 ================= */
 export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean }) {
-  const { push, lineBase } = useStore(useShallow((s) => ({ push: s.push, lineBase: s.lineBase })));
+  const { push, lineBase, activeSpaceId, sourceEpoch } = useStore(
+    useShallow((s) => ({ push: s.push, lineBase: s.lineBase, activeSpaceId: s.activeSpaceId, sourceEpoch: s.sourceEpoch })),
+  );
   const lineKey = lineBase || getActiveLineKey();
+  const scopeKey = `${activeSpaceId}|${sourceEpoch}|${lineKey}`;
   const [items, setItems] = useState<Post[]>([]);
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
@@ -68,7 +71,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
     setErr(null);
     void loadMore(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineKey]);
+  }, [scopeKey]);
   useEffect(() => {
     const el = sentinel.current;
     if (!el || err) return;
@@ -93,7 +96,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
               <button
                 key={p.id}
                 onClick={() => {
-                  rememberPostHot(lineKey, p.id, p.hot);
+                  rememberPostHot(lineKey, p.id, p.hot, activeSpaceId);
                   push({ kind: "post", id: p.id });
                 }}
                 className="w-full text-left pressable group block">
@@ -139,7 +142,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
 
 /* ================= 吃瓜详情（网页式浏览 + 字号调节 + Lightbox） ================= */
 export function PostDetail({ id, onBack, active = true }: { id: number; onBack: () => void; active?: boolean }) {
-  const { toast, strictSecurity, mediaBase, muted, setMuted, articleFontSize, setArticleFontSize, lineBase } = useStore(
+  const { toast, strictSecurity, mediaBase, muted, setMuted, articleFontSize, setArticleFontSize, lineBase, activeSpaceId, sourceEpoch } = useStore(
     useShallow((s) => ({
       toast: s.toast,
       strictSecurity: s.strictSecurity,
@@ -149,6 +152,8 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
       articleFontSize: s.articleFontSize,
       setArticleFontSize: s.setArticleFontSize,
       lineBase: s.lineBase,
+      activeSpaceId: s.activeSpaceId,
+      sourceEpoch: s.sourceEpoch,
     })),
   );
   const lineKey = lineBase || getActiveLineKey();
@@ -167,16 +172,18 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
 
   useEffect(() => {
     let alive = true;
+    setPost(null);
     setErr(null);
+    setPlay(false);
     fetchPostDetail(id, lineKey)
       .then((p) => { if (alive) setPost(p); })
       .catch((e) => { if (alive) setErr((e as Error).message || "加载失败"); });
     return () => { alive = false; };
-  }, [id, lineKey, retrySeq]);
+  }, [id, lineKey, activeSpaceId, sourceEpoch, retrySeq]);
 
   const coverUrl = post?.cover ? cover(post.cover) : "";
   const displayHot = post
-    ? (post.hot > 0 ? post.hot : (post.counts?.hot ?? getRememberedPostHot(lineKey, id) ?? 0))
+    ? (post.hot > 0 ? post.hot : (post.counts?.hot ?? getRememberedPostHot(lineKey, id, activeSpaceId) ?? 0))
     : 0;
 
   return (

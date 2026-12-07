@@ -69,14 +69,15 @@ export function Modal({ open, onClose, children, width = 340 }: { open: boolean;
   useOverlayClose(open, onClose);
 
   if (!render) return null;
-  return (
-    <div className="absolute inset-0 z-[55] flex items-center justify-center p-6">
+  const node = (
+    <div className="fixed inset-0 z-[55] flex items-center justify-center p-6">
       <div className={`absolute inset-0 bg-black/65 backdrop-blur-sm ${open ? "a-fade" : "opacity-0 transition-opacity"}`} onClick={onClose} />
       <div className={`relative bg-s1 border border-line rounded-(--r-lg) elev-3 overflow-hidden ${open ? "a-scale-in" : "opacity-0 scale-90 transition-all"}`} style={{ width, maxWidth: "100%" }}>
         {children}
       </div>
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(node, document.body) : node;
 }
 
 /* ——— 开关 ——— */

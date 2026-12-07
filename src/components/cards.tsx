@@ -1,13 +1,14 @@
+import { memo, useCallback, useRef } from "react";
 import { fmt } from "../api";
 import type { VideoCard } from "../types";
 import { IPlayF, IStarF } from "../icons";
 import { Img } from "./ui";
 
 /* ——— 瀑布流卡片（3:4 纯净海报 + 下方片名/评分/标签） ——— */
-export function WaterfallCard({ v, onOpen }: { v: VideoCard; onOpen: () => void }) {
+export const WaterfallCard = memo(function WaterfallCard({ v, onOpen }: { v: VideoCard; onOpen: (v: VideoCard) => void }) {
   return (
     <button
-      onClick={onOpen}
+      onClick={() => onOpen(v)}
       className="group w-full text-left pressable block active:scale-[0.98] transition-transform"
     >
       <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s2 border border-line elev-1">
@@ -40,23 +41,28 @@ export function WaterfallCard({ v, onOpen }: { v: VideoCard; onOpen: () => void 
       </div>
     </button>
   );
-}
+});
 
 /* ——— 对齐稳定的 Grid 卡片流（无 CSS columns 跨列重排跳动） ——— */
-export function Masonry({ videos, onOpen, wide = false, gap = "gap-3" }: {
+export const Masonry = memo(function Masonry({ videos, onOpen, wide = false, gap = "gap-3" }: {
   videos: VideoCard[]; onOpen: (v: VideoCard) => void; wide?: boolean; gap?: string;
 }) {
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const handleOpen = useCallback((v: VideoCard) => {
+    onOpenRef.current(v);
+  }, []);
   return (
     <div className={`grid ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"} ${gap}`}>
       {videos.map((v) => (
-        <WaterfallCard key={v.id} v={v} onOpen={() => onOpen(v)} />
+        <WaterfallCard key={v.id} v={v} onOpen={handleOpen} />
       ))}
     </div>
   );
-}
+});
 
 /* ——— 分类/热播横向卡片（3:4 纯净海报 + 下方标题/评分） ——— */
-export function RowCard({ v, onOpen, rank }: { v: VideoCard; onOpen: () => void; rank?: number }) {
+export const RowCard = memo(function RowCard({ v, onOpen, rank }: { v: VideoCard; onOpen: () => void; rank?: number }) {
   const rankClass =
     rank === 1
       ? "rank-badge-1"
@@ -91,7 +97,7 @@ export function RowCard({ v, onOpen, rank }: { v: VideoCard; onOpen: () => void;
       </div>
     </button>
   );
-}
+});
 
 /* ——— 骨架卡片 ——— */
 export function SkeletonWaterfallCard() {
@@ -117,7 +123,7 @@ export function SkeletonRowCard() {
 }
 
 /* ——— 排行榜条目 ——— */
-export function RankRow({ item, onOpen, metricMax }: {
+export const RankRow = memo(function RankRow({ item, onOpen, metricMax }: {
   item: { rank: number; video_id: number; title: string; cover: string; tags: string[]; score: number; metric_value: number; metric_label: string };
   onOpen: () => void; metricMax: number;
 }) {
@@ -162,4 +168,4 @@ export function RankRow({ item, onOpen, metricMax }: {
       </div>
     </button>
   );
-}
+});

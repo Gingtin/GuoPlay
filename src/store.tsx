@@ -240,13 +240,17 @@ function persistSnapshot(state: Store, spaceId = state.activeSpaceId): void {
   }, spaceId);
 }
 
-function readTheme(spaceId = activePersistSpaceId): Theme {
+function readSavedTheme(spaceId = activePersistSpaceId): Theme | null {
   try {
     const raw = localStorage.getItem(themeStorageKey(spaceId));
-    return raw === "light" || raw === "amoled" ? raw : "dark";
+    return raw === "dark" || raw === "light" || raw === "amoled" ? raw : null;
   } catch {
-    return "dark";
+    return null;
   }
+}
+
+function readTheme(spaceId = activePersistSpaceId): Theme {
+  return readSavedTheme(spaceId) ?? "dark";
 }
 
 function applyTheme(theme: Theme) {
@@ -400,7 +404,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
         : previous.lineBase;
     setActiveLineKey(nextLineBase);
     const persisted = loadPersist(nextId);
-    const theme = options?.theme ?? space?.theme ?? readTheme(nextId);
+    const theme = options?.theme ?? readSavedTheme(nextId) ?? space?.theme ?? "dark";
     const homeMode = options?.uiMode ?? space?.uiMode ?? persisted.homeMode ?? "hall";
     const providerType = options?.providerType ?? space?.providerType ?? "";
     if (resetRuntime) {
@@ -893,11 +897,13 @@ export function AppProvider({ children, gate = false }: { children: React.ReactN
     applyTheme(useStore.getState().theme);
     let settled = false;
     let disposed = false;
+    let fallbackApplied = false;
     let unlistenLine: (() => void) | null = null;
     let unlistenSpace: (() => void) | null = null;
     const finishBoot = (fallback = false) => {
       if (settled) return;
       settled = true;
+      if (fallback) fallbackApplied = true;
       if (fallback && !isMediaReady()) {
         setMediaProxy(null);
         useStore.setState({ mediaBase: getMediaBase(), mediaReady: true });
@@ -936,8 +942,9 @@ export function AppProvider({ children, gate = false }: { children: React.ReactN
         setMediaProxy(r?.media_proxy);
         const store = useStore.getState();
         const bootBase = r.base || "";
-        if (r.source_profile) store.applySourceProfile(r.source_profile, { lineBase: bootBase, bumpEpoch: false });
-        else store.applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, { lineBase: bootBase, bumpEpoch: false });
+        const syncOpts = { lineBase: bootBase, force: fallbackApplied, bumpEpoch: fallbackApplied };
+        if (r.source_profile) store.applySourceProfile(r.source_profile, syncOpts);
+        else store.applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, syncOpts);
         if (r.user && (r.user as User).id) store.setUser(r.user as User);
         if (typeof r.strict_security === "boolean") {
           setHtmlStrictSecurity(r.strict_security);

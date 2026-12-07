@@ -364,10 +364,10 @@ export function sanitizeRankItems(data: unknown): RankItem[] {
 const MAX_POST_HOT_CACHE = 500;
 const postHotCache = new Map<string, number>();
 
-/** 记住列表页中的吃瓜帖子热度，供详情接口缺省 `hot` 时兜底展示 */
-export function rememberPostHot(lineKey: string, id: number, hot?: number): void {
+/** 记住列表页中的吃瓜帖子热度，供详情接口缺省 `hot` 时兜底展示（按空间+线路隔离） */
+export function rememberPostHot(lineKey: string, id: number, hot?: number, spaceId = "default"): void {
   if (!id || !hot || hot <= 0) return;
-  const key = `${lineKey || "default"}:${id}`;
+  const key = `${spaceId || "default"}:${lineKey || "default"}:${id}`;
   if (postHotCache.has(key)) postHotCache.delete(key);
   postHotCache.set(key, hot);
   if (postHotCache.size > MAX_POST_HOT_CACHE) {
@@ -376,10 +376,10 @@ export function rememberPostHot(lineKey: string, id: number, hot?: number): void
   }
 }
 
-/** 读取列表页缓存的吃瓜帖子热度 */
-export function getRememberedPostHot(lineKey: string, id: number): number | undefined {
+/** 读取列表页缓存的吃瓜帖子热度（按空间+线路隔离） */
+export function getRememberedPostHot(lineKey: string, id: number, spaceId = "default"): number | undefined {
   if (!id) return undefined;
-  return postHotCache.get(`${lineKey || "default"}:${id}`);
+  return postHotCache.get(`${spaceId || "default"}:${lineKey || "default"}:${id}`);
 }
 
 export function sanitizePosts(data: unknown): Paged<Post> {

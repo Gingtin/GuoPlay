@@ -12,7 +12,7 @@ import { IBack, IClose, IFireF, IRefresh, ISearch, ITrophy } from "../icons";
 const HOT_TAGS = ["都市", "逆袭", "古风", "系统", "后宫", "校园", "仙侠", "职场", "大男主", "御姐", "脑洞", "奇幻"];
 
 export default function Search({ active, wide }: { active: boolean; wide: boolean }) {
-  const { push, searchHist, addSearch, clearSearchHist, getProgress, sourceProfileReady, sourceConfigured } = useStore(
+  const { push, searchHist, addSearch, clearSearchHist, getProgress, sourceProfileReady, sourceConfigured, lineBase, sourceEpoch } = useStore(
     useShallow((s) => ({
       push: s.push,
       searchHist: s.searchHist,
@@ -21,6 +21,8 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
       getProgress: s.getProgress,
       sourceProfileReady: s.sourceProfileReady,
       sourceConfigured: s.sourceConfigured,
+      lineBase: s.lineBase,
+      sourceEpoch: s.sourceEpoch,
     })),
   );
   const [q, setQ] = useState("");
@@ -33,6 +35,21 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   const inputRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const reqSeqRef = useRef(0);
+  const scopeKey = `${sourceEpoch}|${lineBase}`;
+  const prevScopeRef = useRef(scopeKey);
+
+  useEffect(() => {
+    if (prevScopeRef.current === scopeKey) return;
+    prevScopeRef.current = scopeKey;
+    reqSeqRef.current += 1;
+    busy.current = false;
+    setLoading(false);
+    setErr(null);
+    setSubmitted("");
+    setItems([]);
+    setPage(0);
+    setPages(1);
+  }, [scopeKey]);
 
   useEffect(() => {
     if (active && !/Android/i.test(navigator.userAgent)) inputRef.current?.focus();
@@ -221,13 +238,14 @@ const RANK_TABS = [
 ] as const;
 
 export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }) {
-  const { push, toast, getProgress, lineBase, sourceConfigured } = useStore(
+  const { push, toast, getProgress, lineBase, sourceConfigured, sourceEpoch } = useStore(
     useShallow((s) => ({
       push: s.push,
       toast: s.toast,
       getProgress: s.getProgress,
       lineBase: s.lineBase,
       sourceConfigured: s.sourceConfigured,
+      sourceEpoch: s.sourceEpoch,
     })),
   );
   const [tab, setTab] = useState<"hot" | "recommend" | "potential">("hot");
@@ -242,13 +260,14 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
       return undefined;
     }
     let alive = true;
+    setItems([]);
     setLoading(true);
     fetchRanks(tab, lineKey)
       .then((data) => { if (alive) setItems(data); })
       .catch((e) => { if (alive) { setItems([]); toast((e as Error).message || "榜单加载失败", "info"); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [tab, toast, lineKey, sourceConfigured]);
+  }, [tab, toast, lineKey, sourceEpoch, sourceConfigured]);
 
   const max = Math.max(1, ...items.map((x) => x.metric_value || 0));
   const meta = RANK_TABS.find((t) => t.k === tab)!;

@@ -69,7 +69,7 @@ export default function SpaceSwitchModal({
   };
 
   const choose = (space: SourceProfileSpace) => {
-    if (space.id === activeSpaceId) return;
+    if (busy || space.id === activeSpaceId) return;
     setTarget(space);
     setPin("");
     setConfirmPin("");
@@ -86,7 +86,7 @@ export default function SpaceSwitchModal({
   };
 
   const submitPin = async () => {
-    if (!target) return;
+    if (busy || !target) return;
     if (mode === "setpin") {
       if (!/^[\x21-\x7e]{4,32}$/.test(pin)) {
         setError("PIN 需要为 4 到 32 位非空白字符");
@@ -100,10 +100,19 @@ export default function SpaceSwitchModal({
       setError("");
       try {
         await setSpacePin(target.id, pin);
+      } catch (e) {
+        setError((e as Error).message || "PIN 设置失败");
+        setBusy(false);
+        return;
+      }
+      try {
         await switchSpace(target.id, pin);
         onClose();
       } catch (e) {
-        setError((e as Error).message || "PIN 设置失败");
+        // PIN 已设置成功但后续切换失败时，切回解锁模式避免用户卡在重复设密状态
+        setMode("switch");
+        setConfirmPin("");
+        setError((e as Error).message || "PIN 已设置，但切换空间失败，请输入 PIN 解锁");
       } finally {
         setBusy(false);
       }
@@ -116,17 +125,21 @@ export default function SpaceSwitchModal({
     await switchTo(target, pin);
   };
 
+  const handleClose = () => {
+    if (!busy) onClose();
+  };
+
   const title = target
     ? mode === "setpin" ? `设置「${target.name}」PIN` : `进入「${target.name}」`
     : "切换空间";
 
   return (
-    <Modal open={open} onClose={onClose} width={380}>
+    <Modal open={open} onClose={handleClose} width={380}>
       <div className="p-5">
         <div className="flex items-center gap-2.5">
           {target && !targetId && (
-            <button type="button" onClick={() => { setTarget(null); setPin(""); setConfirmPin(""); setError(""); }}
-              className="w-8 h-8 rounded-full bg-s2 border border-line text-mut hover:text-on hover:border-primary pressable transition-colors" aria-label="返回空间列表">←</button>
+            <button type="button" disabled={busy} onClick={() => { setTarget(null); setMode("switch"); setPin(""); setConfirmPin(""); setError(""); }}
+              className="w-8 h-8 rounded-full bg-s2 border border-line text-mut hover:text-on hover:border-primary pressable transition-colors disabled:opacity-50" aria-label="返回空间列表">←</button>
           )}
           <div className="text-[16px] font-bold text-on leading-tight">{title}</div>
         </div>
@@ -175,7 +188,7 @@ export default function SpaceSwitchModal({
             )}
             {error && <div role="alert" className="text-[11.5px] text-danger mt-2">{error}</div>}
             <div className="flex gap-2.5 mt-4">
-              <button type="button" onClick={onClose} className="flex-1 h-10 rounded-xl bg-s2 border border-line text-[12.5px] font-medium text-on hover:bg-s3 pressable transition-colors">取消</button>
+              <button type="button" disabled={busy} onClick={handleClose} className="flex-1 h-10 rounded-xl bg-s2 border border-line text-[12.5px] font-medium text-on hover:bg-s3 pressable transition-colors disabled:opacity-50">取消</button>
               <button type="button" disabled={busy} onClick={() => void submitPin()}
                 className="flex-1 h-10 rounded-xl bg-primary text-[12.5px] font-bold text-on-primary pressable disabled:opacity-60">
                 {busy ? "处理中…" : mode === "setpin" ? "设置并进入" : "解锁进入"}

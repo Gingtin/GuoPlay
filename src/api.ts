@@ -189,13 +189,13 @@ export const api = {
     call<unknown>("api_comment_send", { id, ep, text, replyId: replyId ?? null }),
 
   clearCache: (scope: "all" | "images" | "media" | "logs" = "all") =>
-    invoke<void>("cache_clear", { scope }),
+    call<void>("cache_clear", { scope }),
   cacheStats: () => call<CacheStats>("cache_stats"),
   prewarmEpisode: (id: number, ep: number) =>
     invoke<void>("prewarm_episode", { id, ep }).catch(() => {}),
-  netDiag: () => invoke<Record<string, unknown>>("net_diag"),
-  postLike: (id: number, on: boolean) => invoke<unknown>("api_post_like", { id, on }),
-  postCollect: (id: number, on: boolean) => invoke<unknown>("api_post_collect", { id, on }),
+  netDiag: () => call<Record<string, unknown>>("net_diag"),
+  postLike: (id: number, on: boolean) => call<unknown>("api_post_like", { id, on }),
+  postCollect: (id: number, on: boolean) => call<unknown>("api_post_collect", { id, on }),
   postComments: (id: number, page: number, size: number) => call<CommentPage>("api_post_comments", { id, page, size }),
   like: (id: number, ep: number, on: boolean) => call<unknown>("api_like", { id, ep, on }),
   collect: (id: number, on: boolean) => call<unknown>("api_collect", { id, on }),
@@ -404,5 +404,5 @@ export function directMedia(url: string): string {
 
 /** 按扩展名选择代理方式：m3u8 → 播放列表改写；其它 → 原样透传 */
 export function mediaUrl(url: string): string {
-  return /\.m3u8(\?|$)/i.test(url) ? playlist(url) : directMedia(url);
+  return /\.m3u8(?:$|[?#])/i.test(url) ? playlist(url) : directMedia(url);
 }

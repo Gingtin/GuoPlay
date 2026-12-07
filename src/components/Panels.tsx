@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api, fmt, cover as imageCover } from "../api";
 import { handleArticleBodyClick, isHtml, sanitizeHtml } from "../html";
@@ -33,6 +33,7 @@ export function EpisodesPanel({
   onToggleSkipTail?: () => void;
 }) {
   const [asc, setAsc] = useState(true);
+  const epIdPrefix = useId();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const activeBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -62,7 +63,7 @@ export function EpisodesPanel({
   }, [current]);
 
   const jumpToEp = (epNum: number) => {
-    const el = document.getElementById(`ep-btn-${epNum}`);
+    const el = document.getElementById(`${epIdPrefix}-ep-btn-${epNum}`);
     if (el) {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
     }
@@ -161,7 +162,7 @@ export function EpisodesPanel({
             return (
               <button
                 key={e.ep_num}
-                id={`ep-btn-${e.ep_num}`}
+                id={`${epIdPrefix}-ep-btn-${e.ep_num}`}
                 ref={isCur ? activeBtnRef : undefined}
                 onClick={() => onPick(e.ep_num)}
                 className={`h-11 rounded-xl text-[13px] font-semibold flex items-center justify-center transition-all pressable ${
