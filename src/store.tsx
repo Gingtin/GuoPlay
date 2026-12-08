@@ -352,23 +352,16 @@ async function applyProfileTransition(
   get: () => Store,
   profile: SourceProfileState,
 ): Promise<SourceProfileSpace | undefined> {
+  const expectedReqSeq = profileRequestSeq;
+  const expectedTransSeq = profileTransitionSeq;
   cancelContentQueries();
   const activeSpace = profile.spaces.find((space) => space.id === profile.activeSpaceId);
-  const initialLineBase = activeSpace?.baseUrl || "";
-  get().applySourceProfile(profile, { force: true, lineBase: initialLineBase, bumpEpoch: true });
-  const transitionSeq = profileTransitionSeq;
-  const expectedEpoch = get().sourceEpoch;
   const line = await api.lineState().catch(() => null);
-  const cur = get();
-  if (
-    transitionSeq === profileTransitionSeq &&
-    cur.sourceEpoch === expectedEpoch &&
-    cur.activeSpaceId === profile.activeSpaceId &&
-    line?.base &&
-    line.base !== cur.lineBase
-  ) {
-    cur.syncActiveLine(line.base, { clearCaches: true });
+  if (expectedReqSeq !== profileRequestSeq || expectedTransSeq !== profileTransitionSeq) {
+    return activeSpace;
   }
+  const resolvedLineBase = line?.base || activeSpace?.baseUrl || "";
+  get().applySourceProfile(profile, { force: true, lineBase: resolvedLineBase, bumpEpoch: true });
   return activeSpace;
 }
 
@@ -860,7 +853,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
 
 /** 处理后端广播的 `line:changed` 事件，统一同步线路、缓存与登录态 */
 export function applyLineChangedEvent(payload: LineChangedEvent | null | undefined): void {
-  if (!payload?.base) return;
+  if (!payload?.base || inFlightSpaceTransition > 0) return;
   const store = useStore.getState();
   const changed = store.lineBase !== payload.base;
   store.syncActiveLine(payload.base, {

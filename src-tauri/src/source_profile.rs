@@ -373,12 +373,57 @@ pub fn current_profile() -> Option<SourceProfile> {
     clone_profile()
 }
 
+impl SourceProfile {
+    fn normalize_in_place(&mut self) {
+        for space in &mut self.spaces {
+            match &mut space.provider {
+                ProviderConfig::StandardContent { base_url, .. } => {
+                    if let Some(norm) = normalize_profile_base(base_url) {
+                        *base_url = norm;
+                    }
+                }
+                ProviderConfig::RestPool {
+                    fixed_bases,
+                    publish_page,
+                    trusted_auth_origins,
+                    ..
+                } => {
+                    for raw in fixed_bases.iter_mut() {
+                        if let Some(norm) = normalize_base(raw) {
+                            *raw = norm;
+                        }
+                    }
+                    if let Some(page) = publish_page.as_mut() {
+                        let trimmed = page.trim().to_string();
+                        *page = trimmed;
+                    }
+                    for raw in trusted_auth_origins.iter_mut() {
+                        if let Some(norm) = normalize_base(raw) {
+                            *raw = norm;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn bind(dir: &Path) {
     let path = dir.join(PROFILE_FILE);
     let loaded = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|text| serde_json::from_str::<SourceProfile>(&text).ok())
-        .filter(|profile| profile.validate().is_ok());
+        .and_then(|text| {
+            let clean = text.trim_start_matches('\u{feff}');
+            serde_json::from_str::<SourceProfile>(clean).ok()
+        })
+        .and_then(|mut profile| {
+            if profile.validate().is_ok() {
+                profile.normalize_in_place();
+                Some(profile)
+            } else {
+                None
+            }
+        });
     set_profile(loaded);
 }
 
@@ -400,9 +445,17 @@ pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
     if text.len() > MAX_PROFILE_BYTES {
         return Err("数据源配置文件过大".to_string());
     }
-    let profile: SourceProfile =
-        serde_json::from_str(text).map_err(|_| "数据源配置 JSON 格式无效".to_string())?;
+    let clean = text.trim_start_matches('\u{feff}');
+    let mut profile: SourceProfile = serde_json::from_str(clean).map_err(|e| {
+        format!(
+            "数据源配置 JSON 格式无效（第 {} 行第 {} 列：{}）",
+            e.line(),
+            e.column(),
+            e
+        )
+    })?;
     profile.validate()?;
+    profile.normalize_in_place();
     let prev_profile = current_profile();
     let path = dir.join(PROFILE_FILE);
     std::fs::create_dir_all(dir).map_err(|_| "无法创建应用数据目录".to_string())?;
@@ -435,6 +488,8 @@ pub fn export_json() -> Result<String, String> {
                     *auth_header = None;
                 }
                 ProviderConfig::RestPool { media_decrypt, .. } => {
+                    media_decrypt.enabled = false;
+                    media_decrypt.mode = "none".to_string();
                     media_decrypt.key = None;
                     media_decrypt.iv = None;
                 }
@@ -725,10 +780,11 @@ mod tests {
             }
             _ => panic!("expected standard-content"),
         }
+        assert!(exported.validate().is_ok(), "redacted export must remain re-importable");
         match &exported.spaces[1].provider {
             ProviderConfig::RestPool { media_decrypt, .. } => {
-                assert!(media_decrypt.enabled);
-                assert_eq!(media_decrypt.mode, "aes-cbc");
+                assert!(!media_decrypt.enabled);
+                assert_eq!(media_decrypt.mode, "none");
                 assert_eq!(media_decrypt.key, None);
                 assert_eq!(media_decrypt.iv, None);
             }

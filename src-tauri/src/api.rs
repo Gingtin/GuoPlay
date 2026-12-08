@@ -134,6 +134,12 @@ pub async fn source_profile_import(
     crate::net::reset_space_bases_for_profile_import(&dir);
     clear_prewarm_cache();
     state.bind_space_runtime()?;
+    if base().is_empty() && crate::space::publish_page().is_some() {
+        let mirrors = crate::lines::ensure_mirrors_cached().await;
+        if let Some(first) = mirrors.first() {
+            let _ = crate::net::set_base_silent(first);
+        }
+    }
     let next = base();
     crate::media::clear_caches();
     crate::net::refresh_all_clients();

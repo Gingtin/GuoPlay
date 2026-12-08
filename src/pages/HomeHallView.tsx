@@ -170,6 +170,8 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
       setDiscoverVideos([]);
       setLastWatchedDetail(null);
       setHeroDismissed(false);
+      setDiscoverHasMore(true);
+      setDiscoverMoreErr(false);
     }
     void initHall(!isInitial);
   }, [loadKey, initHall]);

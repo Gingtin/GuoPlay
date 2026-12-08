@@ -113,6 +113,8 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
   const [sourceText, setSourceText] = useState("");
   const [sourceFileName, setSourceFileName] = useState("");
   const [sourceBusy, setSourceBusy] = useState(false);
+  const [sourceReading, setSourceReading] = useState(false);
+  const [sourceErr, setSourceErr] = useState("");
   const [checking, setChecking] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const playbackLog = usePlaybackLog();
@@ -209,18 +211,25 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
   };
 
   const importSourceProfile = async () => {
-    if (!sourceText.trim()) { toast("请先选择或粘贴数据源配置", "info"); return; }
-    const wasUnconfigured = !sourceProfile?.configured;
+    const normalized = sourceText.replace(/^\uFEFF/, "").trim();
+    if (!normalized) {
+      setSourceErr("请先选择或粘贴数据源配置");
+      toast("请先选择或粘贴数据源配置", "info");
+      return;
+    }
     setSourceBusy(true);
+    setSourceErr("");
     try {
-      await importProfileAction(sourceText);
+      await importProfileAction(normalized);
       setSourceOpen(false);
       setSourceText("");
       setSourceFileName("");
+      setSourceErr("");
       toast("数据源配置已导入", "ok");
-      if (wasUnconfigured) onBack();
     } catch (e) {
-      toast((e as Error).message || "导入数据源配置失败", "info");
+      const msg = (e as Error).message || "导入数据源配置失败";
+      setSourceErr(msg);
+      toast(msg, "info");
     } finally {
       setSourceBusy(false);
     }
@@ -295,7 +304,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setSourceText(""); setSourceFileName(""); setSourceOpen(true); }}
+                  onClick={() => { setSourceText(""); setSourceFileName(""); setSourceErr(""); setSourceOpen(true); }}
                   className="px-3.5 h-8 rounded-full bg-primary text-on-primary text-[12px] font-semibold pressable shrink-0"
                 >
                   导入配置
@@ -542,7 +551,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setSourceText(""); setSourceFileName(""); setSourceOpen(true); }}
+                    onClick={() => { setSourceText(""); setSourceFileName(""); setSourceErr(""); setSourceOpen(true); }}
                     className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-on text-[11px] font-semibold pressable"
                   >
                     导入配置
@@ -800,7 +809,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
       </Modal>
 
       {/* 外部数据源配置导入 */}
-      <Modal open={sourceOpen} onClose={() => setSourceOpen(false)} width={392}>
+      <Modal open={sourceOpen} onClose={() => { if (!sourceBusy && !sourceReading) setSourceOpen(false); }} width={392}>
         <div className="p-5">
           <div className="text-[14.5px] font-bold text-on">导入数据源配置</div>
           <p className="text-[11.5px] text-mut mt-1 leading-relaxed">
@@ -808,38 +817,54 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
           </p>
           <label className="mt-3 flex items-center justify-between px-3 py-2 rounded-xl bg-s1 border border-line cursor-pointer hover:bg-s3 transition-colors">
             <span className="text-[11.5px] text-on truncate">
-              {sourceFileName ? `已选文件：${sourceFileName}` : "选择本地配置文件 (.json)"}
+              {sourceReading ? "正在读取文件…" : sourceFileName ? `已选文件：${sourceFileName}` : "选择本地配置文件 (.json)"}
             </span>
             <span className="text-[11px] font-semibold text-primary shrink-0 ml-2">浏览文件</span>
             <input
               type="file"
-              accept="application/json,.json"
+              accept={platform === "android" ? undefined : "application/json,.json"}
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
-                setSourceFileName(file.name);
-                void file.text().then(setSourceText).catch(() => toast("读取配置文件失败", "info"));
+                setSourceReading(true);
+                setSourceErr("");
+                void file.text()
+                  .then((txt) => {
+                    setSourceFileName(file.name);
+                    setSourceText(txt.replace(/^\uFEFF/, ""));
+                  })
+                  .catch(() => {
+                    setSourceFileName("");
+                    setSourceErr("读取配置文件失败，请尝试复制 JSON 文本直接粘贴");
+                    toast("读取配置文件失败", "info");
+                  })
+                  .finally(() => setSourceReading(false));
               }}
             />
           </label>
           <textarea
             value={sourceText}
-            onChange={(e) => setSourceText(e.target.value)}
+            onChange={(e) => { setSourceText(e.target.value); if (sourceErr) setSourceErr(""); }}
             placeholder='{"schemaVersion":1,"spaces":[...]}'
             rows={7}
             className="w-full mt-2.5 p-2.5 rounded-xl bg-s1 border border-line text-[11px] text-on placeholder-dim outline-none font-mono"
           />
+          {sourceErr && (
+            <div role="alert" className="mt-2 rounded-lg bg-s2 border border-line px-2.5 py-2 text-[11.5px] text-danger leading-relaxed break-words">
+              {sourceErr}
+            </div>
+          )}
           <div className="flex gap-2 mt-4">
-            <button onClick={() => setSourceOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">取消</button>
+            <button type="button" disabled={sourceBusy || sourceReading} onClick={() => setSourceOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable disabled:opacity-50">取消</button>
             <button
               type="button"
-              disabled={sourceBusy}
+              disabled={sourceBusy || sourceReading}
               onClick={() => { void importSourceProfile(); }}
               className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable disabled:opacity-60"
             >
-              {sourceBusy ? "处理中…" : "确定导入"}
+              {sourceBusy ? "处理中…" : sourceReading ? "读取中…" : "确定导入"}
             </button>
           </div>
         </div>
@@ -992,16 +1017,17 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             <span className="text-[11px] font-semibold text-primary shrink-0 ml-2">浏览文件</span>
             <input
               type="file"
-              accept="application/json,.json"
+              accept={platform === "android" ? undefined : "application/json,.json"}
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
-                setImportFileName(file.name);
                 void file.text().then((txt) => {
-                  setImportText(txt);
+                  setImportFileName(file.name);
+                  setImportText(txt.replace(/^\uFEFF/, ""));
                 }).catch(() => {
+                  setImportFileName("");
                   toast("读取备份文件失败", "info");
                 });
               }}
