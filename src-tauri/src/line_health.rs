@@ -640,13 +640,8 @@ fn clamp_loaded_record(mut rec: LineHealthRecord, now_ms: u64) -> Option<LineHea
 }
 
 fn atomic_write_persisted(path: &Path, payload: &PersistedHealthFile) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     let text = serde_json::to_string_pretty(payload).map_err(|e| e.to_string())?;
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, text)
-        .and_then(|_| std::fs::rename(&temp, path))
+    crate::session::write_file_atomic_secure(path, text.as_bytes())
         .map_err(|_| "无法写入线路健康状态文件".to_string())
 }
 

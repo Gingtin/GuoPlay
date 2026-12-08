@@ -43,7 +43,7 @@ function TabBar() {
       style={{
         paddingBottom: "var(--sab, 0px)",
       }}>
-      <div className="w-full max-w-[560px] mx-auto h-[52px] flex items-center px-2">
+      <div className="w-full max-w-[560px] mx-auto h-[56px] flex items-center px-4">
         {items.map(({ k, label, icon }) => {
           const on = tab === k;
           const color = on ? "var(--p-primary)" : "var(--p-mut)";
@@ -171,10 +171,41 @@ function useWideContainer(ref: React.RefObject<HTMLDivElement | null>, initialWi
   return wide;
 }
 
-function useGlobalShortcuts() {
-  const { stack, pop, loginOpen, setLoginOpen, setTab } = useStoreFields("stack", "pop", "loginOpen", "setLoginOpen", "setTab");
+function useGlobalShortcuts(onToggleSidebar?: () => void) {
+  const { stack, pop, push, loginOpen, setLoginOpen, setTab, platform, theater } = useStoreFields(
+    "stack", "pop", "push", "loginOpen", "setLoginOpen", "setTab", "platform", "theater",
+  );
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
+      const isMac = platform === "macos";
+      const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      const lower = e.key.toLowerCase();
+
+      if (mod && !e.altKey) {
+        if (hasOpenOverlay() || loginOpen) return;
+        if (lower === "k") {
+          e.preventDefault();
+          setTab("search");
+          window.dispatchEvent(new CustomEvent("guoplay:focus-search"));
+          return;
+        }
+        if (e.key === ",") {
+          e.preventDefault();
+          if (stack[stack.length - 1]?.kind !== "settings") push({ kind: "settings" });
+          return;
+        }
+        if ((e.key === "\\" || lower === "b") && onToggleSidebar && !theater) {
+          e.preventDefault();
+          onToggleSidebar();
+          return;
+        }
+        if (["1", "2", "3"].includes(e.key) && !e.repeat) {
+          e.preventDefault();
+          setTab((["home", "category", "profile"] as Tab[])[Number(e.key) - 1]);
+          return;
+        }
+      }
+
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) {
         if (e.key === "Escape") t.blur();
@@ -187,15 +218,20 @@ function useGlobalShortcuts() {
         if (stack.length) { e.preventDefault(); pop(); }
         return;
       }
-      if (hasOpenOverlay() || loginOpen) return;
-      if (e.key === "/") { e.preventDefault(); setTab("search"); return; }
+      if (hasOpenOverlay() || loginOpen || stack.length > 0) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setTab("search");
+        window.dispatchEvent(new CustomEvent("guoplay:focus-search"));
+        return;
+      }
       if (["1", "2", "3"].includes(e.key) && !e.repeat) {
         setTab((["home", "category", "profile"] as Tab[])[Number(e.key) - 1]);
       }
     };
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
-  }, [stack.length, pop, setTab, loginOpen, setLoginOpen]);
+  }, [stack, pop, push, setTab, loginOpen, setLoginOpen, platform, theater, onToggleSidebar]);
 }
 
 /* ============ 应用主体 ============ */
@@ -210,7 +246,7 @@ function AppBody() {
 
   const vis = (k: Tab) => (tab === k ? "absolute inset-0" : "absolute inset-0 invisible pointer-events-none");
   const pageActive = stack.length === 0 && !loginOpen && sourceConfigured;
-  const bottomInset = isMobile ? (fs || clean ? 0 : 58) : 14;
+  const bottomInset = isMobile ? (fs || clean ? 0 : 60) : 14;
   /* 栈页（从搜索/分类/我的进入的播放页、图文页）没有底栏，
      底部只让出安全区。之前多留了 20px，视频底边会露出一条
      「底栏」似的窄缝（底部的压暗渐变到不了屏幕最底）。 */
@@ -241,11 +277,12 @@ function AppBody() {
 function DesktopShell() {
   const [collapsed, setCollapsed] = useState(false);
   const { theater, platform } = useStoreFields("theater", "platform");
+  const toggleSidebar = useCallback(() => setCollapsed((c) => !c), []);
   return (
     <div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${platform}`}>
-      <DesktopTitleBar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
+      <DesktopTitleBar collapsed={collapsed} onToggle={toggleSidebar} />
       <div className="relative flex-1 min-h-0">
-        <ShellInner collapsed={collapsed || theater} theater={theater} />
+        <ShellInner collapsed={collapsed || theater} theater={theater} onToggleSidebar={toggleSidebar} />
       </div>
       {/* 边缘缩放热区只对无边框窗口（Windows）有效，macOS 走原生窗口边框 */}
       {platform === "windows" && <ResizeHandles />}
@@ -253,12 +290,12 @@ function DesktopShell() {
   );
 }
 
-function ShellInner({ collapsed, theater }: { collapsed: boolean; theater: boolean }) {
+function ShellInner({ collapsed, theater, onToggleSidebar }: { collapsed: boolean; theater: boolean; onToggleSidebar: () => void }) {
   const { stack, pop, loginOpen, tab, platform, activeSpaceId, sourceConfigured } = useStoreFields("stack", "pop", "loginOpen", "tab", "platform", "activeSpaceId", "sourceConfigured");
   const mainRef = useRef<HTMLDivElement>(null);
   const wide = useWideContainer(mainRef, true);
 
-  useGlobalShortcuts();
+  useGlobalShortcuts(onToggleSidebar);
 
   const vis = (k: Tab) => (tab === k ? "absolute inset-0" : "absolute inset-0 invisible pointer-events-none");
   const pageActive = stack.length === 0 && !loginOpen && sourceConfigured;

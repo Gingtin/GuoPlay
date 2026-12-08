@@ -63,6 +63,7 @@ export default function Player({
   const [scrubbing, setScrubbing] = useState(false);
   const [touchPreview, setTouchPreview] = useState<number | null>(null);
   const touchScrubRef = useRef<{ active: boolean; target: number | null }>({ active: false, target: null });
+  const touchPreviewRafRef = useRef<number | null>(null);
   const hideTimerRef = useRef<number | null>(null);
 
   const clearHideTimer = useCallback(() => {
@@ -311,7 +312,7 @@ export default function Player({
 
         {controls && (
           <div
-            className={`absolute inset-x-0 bottom-0 px-3 pb-2 pt-8 transition-opacity ${
+            className={`absolute inset-x-0 bottom-0 pt-8 transition-opacity ${
               isMobile
                 ? controlsVisible || scrubbing
                   ? "opacity-100 pointer-events-auto"
@@ -320,7 +321,12 @@ export default function Player({
                   ? "opacity-100"
                   : "opacity-0 group-hover:opacity-100"
             }`}
-            style={{ background: "linear-gradient(0deg, rgba(0, 0, 0, 0.80) 0%, rgba(0, 0, 0, 0) 100%)" }}
+            style={{
+              paddingLeft: media3Full && !rotated ? "max(18px, var(--sal, 0px))" : "18px",
+              paddingRight: media3Full && !rotated ? "max(18px, var(--sar, 0px))" : "18px",
+              paddingBottom: media3Full && !rotated ? "calc(var(--sab, 0px) + 10px)" : "10px",
+              background: "linear-gradient(0deg, rgba(0, 0, 0, 0.80) 0%, rgba(0, 0, 0, 0) 100%)",
+            }}
           >
             <input
               aria-label="播放进度"
@@ -362,11 +368,17 @@ export default function Player({
                 e.stopPropagation();
                 const target = calcTouchTarget(e.currentTarget, e.touches[0].clientX, e.touches[0].clientY);
                 touchScrubRef.current.target = target;
-                setTouchPreview(target);
+                if (touchPreviewRafRef.current === null) {
+                  touchPreviewRafRef.current = requestAnimationFrame(() => {
+                    touchPreviewRafRef.current = null;
+                    if (touchScrubRef.current.active) setTouchPreview(touchScrubRef.current.target);
+                  });
+                }
               }}
               onTouchEnd={(e) => {
                 if (!touchScrubRef.current.active) return;
                 e.stopPropagation();
+                if (touchPreviewRafRef.current !== null) { cancelAnimationFrame(touchPreviewRafRef.current); touchPreviewRafRef.current = null; }
                 const touch = e.changedTouches[0];
                 const target = touch ? calcTouchTarget(e.currentTarget, touch.clientX, touch.clientY) : (touchScrubRef.current.target ?? time);
                 touchScrubRef.current = { active: false, target: null };
@@ -376,6 +388,7 @@ export default function Player({
                 commitSeek(target, "legacy_touch");
               }}
               onTouchCancel={() => {
+                if (touchPreviewRafRef.current !== null) { cancelAnimationFrame(touchPreviewRafRef.current); touchPreviewRafRef.current = null; }
                 if (!touchScrubRef.current.active) return;
                 touchScrubRef.current = { active: false, target: null };
                 setTouchPreview(null);

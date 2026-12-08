@@ -13,9 +13,24 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// 以独占临时文件（Unix `0o600`）+ 原子替换写盘，失败时清理残留临时文件。
 pub(crate) fn write_file_atomic_secure(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_file_atomic_secure_inner(path, data, true)
+}
+
+/// 仅在父目录已存在时执行原子安全写盘（供失败测试断言父目录缺失时报错）。
+pub(crate) fn write_file_atomic_secure_existing_dir(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_file_atomic_secure_inner(path, data, false)
+}
+
+fn write_file_atomic_secure_inner(
+    path: &Path,
+    data: &[u8],
+    create_parent: bool,
+) -> std::io::Result<()> {
     use std::io::Write;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    if create_parent {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
     }
     let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
     let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);

@@ -85,7 +85,12 @@ function HealthBadge({
   fetchedAtMs: number;
 }) {
   if (busy) {
-    return <span className="text-[10.5px] tabular-nums shrink-0 text-dim">…</span>;
+    return (
+      <span className="inline-flex items-center gap-1 text-[10.5px] tabular-nums shrink-0 text-dim">
+        <span className="w-3 h-3 spinner" />
+        <span>测速中</span>
+      </span>
+    );
   }
   const effectiveHealth = probe?.health ?? health;
   const remainSec = liveCooldownSec(effectiveHealth, nowMs, fetchedAtMs);
@@ -162,6 +167,7 @@ function HealthBadge({
 function Row({
   item,
   current,
+  switching = false,
   probe,
   busy,
   disabled,
@@ -173,6 +179,7 @@ function Row({
 }: {
   item: LineItem;
   current: boolean;
+  switching?: boolean;
   probe?: LineProbe;
   busy: boolean;
   disabled: boolean;
@@ -184,14 +191,27 @@ function Row({
 }) {
   const effectiveHealth = probe?.health ?? item.health;
   const penalized = !!effectiveHealth && (effectiveHealth.penalty_level > 0 || effectiveHealth.consecutive_failures > 0);
+  const dotColor =
+    effectiveHealth?.status === "disabled" ? "#FF453A"
+      : effectiveHealth?.status === "cooling" || effectiveHealth?.status === "recovering" ? "#FFD60A"
+        : probe?.ok === false ? "#FF453A"
+          : (probe?.ok || effectiveHealth?.ewma_latency_ms != null) ? "#30D158"
+            : "var(--p-dim)";
+
   return (
-    <div className="flex items-center gap-2.5 px-3.5 py-3 transition-colors" style={current ? { background: "var(--p-s3-70)" } : undefined}>
+    <div
+      className="flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-hover"
+      style={switching ? { background: "var(--p-pc)" } : current ? { background: "var(--p-s2-50)" } : undefined}
+    >
+      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dotColor }} />
       <button onClick={() => onPick(item.url)} disabled={disabled} className="flex-1 min-w-0 text-left pressable disabled:opacity-60">
-        <div className="flex items-center gap-1.5 text-[13px] font-medium text-on">
-          <span className="truncate">{item.name || item.host || hostOf(item.url)}</span>
-          {current && <ICheck size={13} className="text-mint shrink-0" />}
+        <div className="flex items-center gap-1.5 text-[13.5px] truncate">
+          <span className={`truncate ${current ? "font-semibold text-primary" : "font-medium text-on"}`}>
+            {item.name || item.host || hostOf(item.url)}
+          </span>
+          {switching && <span className="text-[10.5px] text-primary font-semibold shrink-0">切换中…</span>}
         </div>
-        <div className="text-[10.5px] text-mut truncate mt-0.5">{item.url}</div>
+        <div className="text-[11px] text-mut truncate mt-0.5">{hostOf(item.url)}</div>
       </button>
       <HealthBadge health={item.health} probe={probe} busy={busy} nowMs={nowMs} fetchedAtMs={fetchedAtMs} />
       {penalized && (
@@ -199,17 +219,21 @@ function Row({
           onClick={() => onReset(item.url)}
           disabled={busy || disabled}
           title="重置该线路熔断状态"
-          className="shrink-0 h-7 px-2.5 rounded-lg border border-line text-[10.5px] font-medium text-amber pressable disabled:opacity-50"
-          style={{ background: "var(--p-s4-80)" }}>
+          className="shrink-0 h-7 px-2 rounded-md text-[11.5px] font-semibold text-amber hover:bg-hover pressable disabled:opacity-50"
+        >
           重置
         </button>
       )}
       <button
         onClick={() => onProbe(item.url)}
         disabled={busy || disabled}
-        className="shrink-0 h-7 px-2.5 rounded-lg bg-s3 border border-line text-[11px] font-medium text-on-85 hover:border-primary pressable disabled:opacity-50 transition-colors">
+        className="shrink-0 h-7 px-2 rounded-md text-[11.5px] font-semibold text-primary hover:bg-hover pressable disabled:opacity-50 transition-colors"
+      >
         检测
       </button>
+      <span className="w-4 flex items-center justify-center shrink-0">
+        {switching ? <span className="w-3.5 h-3.5 spinner" /> : current ? <ICheck size={15} className="text-primary" /> : null}
+      </span>
     </div>
   );
 }
@@ -378,9 +402,8 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
   const body = (
     <div className="flex flex-col min-h-0" style={{ maxHeight: isMobile ? "74vh" : "min(72vh, 620px)" }}>
       <div className="shrink-0 flex items-center gap-2.5 px-4 pt-3.5 pb-3 border-b border-line">
-        <span className="w-8 h-8 rounded-xl bg-s2 border border-line flex items-center justify-center text-primary shrink-0"><ISettings size={16} /></span>
         <div className="flex-1 min-w-0">
-          <div className="text-[15px] font-bold text-on leading-tight">线路</div>
+          <div className="text-[17px] font-bold tracking-[-0.02em] text-on leading-tight">线路</div>
           <div className="text-[11px] text-mut mt-0.5 truncate">当前：{state ? hostOf(state.base) : "读取中…"}</div>
         </div>
         {hasPenalized && (
@@ -393,8 +416,9 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
             {resetting ? "重置中…" : "一键重置熔断"}
           </button>
         )}
-        <button onClick={onClose} aria-label="关闭" className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on pressable transition-colors">
-          <IClose size={16} />
+        <button onClick={onClose} aria-label="关闭" className="w-7 h-7 rounded-full flex items-center justify-center text-mut hover:text-on pressable transition-colors"
+          style={{ background: "var(--p-s3-80)" }}>
+          <IClose size={14} />
         </button>
       </div>
 
@@ -407,14 +431,15 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
             {probing === "fixed" ? "检测中…" : "全部检测"}
           </button>
         </div>
-        <div className="rounded-xl bg-s2 border border-line divide-y divide-line overflow-hidden">
+        <div className="ios-grouped">
           {fixedSorted.map((it) => (
             <Row
               key={it.url}
               item={it}
               current={state?.base === it.url}
+              switching={switching === it.url}
               probe={probes[it.url]}
-              busy={probing === it.url}
+              busy={probing === it.url || probing === "fixed"}
               disabled={busyAll}
               nowMs={nowMs}
               fetchedAtMs={fetchedAtMs}
@@ -429,12 +454,20 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
         <div className="flex items-center gap-2 px-0.5 mt-4 mb-2">
           <span className="text-[11px] font-bold text-mut tracking-wide">镜像线路</span>
           <span className="text-[10.5px] text-dim">一般可直连 · 仅游客浏览</span>
-          <button onClick={() => { void readMirrors(); }} disabled={loadingMirrors}
-            className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary pressable disabled:opacity-50">
-            <IRefresh size={12} />{loadingMirrors ? "获取中…" : "刷新"}
-          </button>
+          <div className="ml-auto flex items-center gap-3">
+            {!loadingMirrors && mirrorsSorted.length > 0 && (
+              <button onClick={() => probe(mirrorsSorted, "mirrors")} disabled={busyAll}
+                className="text-[11px] font-medium text-primary pressable disabled:opacity-50">
+                {probing === "mirrors" ? "检测中…" : `全部检测（${mirrorsSorted.length}）`}
+              </button>
+            )}
+            <button onClick={() => { void readMirrors(); }} disabled={loadingMirrors}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-primary pressable disabled:opacity-50">
+              <IRefresh size={12} />{loadingMirrors ? "获取中…" : "刷新"}
+            </button>
+          </div>
         </div>
-        <div className="rounded-xl bg-s2 border border-line divide-y divide-line overflow-hidden">
+        <div className="ios-grouped">
           {loadingMirrors && <div className="flex justify-center py-6"><div className="w-6 h-6 spinner" /></div>}
           {!loadingMirrors && mirrorErr && (
             <div className="px-3.5 py-3">
@@ -450,8 +483,9 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
               key={it.url}
               item={it}
               current={state?.base === it.url}
+              switching={switching === it.url}
               probe={probes[it.url]}
-              busy={probing === it.url}
+              busy={probing === it.url || probing === "mirrors"}
               disabled={busyAll}
               nowMs={nowMs}
               fetchedAtMs={fetchedAtMs}
@@ -461,14 +495,6 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
             />
           ))}
         </div>
-        {!loadingMirrors && !!mirrorsSorted.length && (
-          <div className="flex justify-end px-1 mt-2">
-            <button onClick={() => probe(mirrorsSorted, "mirrors")} disabled={busyAll}
-              className="text-[10.5px] text-primary pressable disabled:opacity-50">
-              {probing === "mirrors" ? "检测中…" : `全部检测（${mirrorsSorted.length}）`}
-            </button>
-          </div>
-        )}
 
         <div className="text-[10px] text-dim leading-relaxed px-1 mt-4">
           切换后立即生效，请求链路与数据模型不变。连续故障的线路将按 30 分钟 → 24 小时 → 已熔断 阶梯冷却，游客态会自动优选健康线路；已登录态仅作匿名只读兜底以保护会话。

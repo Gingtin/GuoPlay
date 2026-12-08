@@ -6,7 +6,7 @@ import { getRememberedPostHot, rememberPostHot } from "../schemas";
 import type { Post } from "../types";
 import { useStore, type ArticleFontSize } from "../store";
 import { SkeletonWaterfallCard } from "../components/cards";
-import { Empty, ImageLightbox, Img } from "../components/ui";
+import { Empty, ImageLightbox, Img, SegmentedControl } from "../components/ui";
 import Player from "../components/Player";
 import { IBack, IFireF, IPlayF } from "../icons";
 import { handleArticleBodyClick, isHtml, sanitizeHtml } from "../html";
@@ -82,7 +82,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 bg-canvas border-b border-line px-3 pb-2.5" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
+      <div className="shrink-0 apple-glass-chrome border-b border-line px-3 pb-2.5" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
         <div className="flex items-center gap-2 max-w-4xl mx-auto w-full">
           <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable transition-colors"><IBack size={19} /></button>
           <span className="text-[17px] font-bold text-on">社区帖子</span>
@@ -201,20 +201,13 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
         <div className="flex items-center gap-2 max-w-3xl mx-auto w-full min-h-[38px]">
           <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable transition-colors"><IBack size={19} /></button>
           <span className="text-[14.5px] font-bold text-on">帖子详情</span>
-          <div className="ml-auto flex items-center bg-s2 rounded-full p-0.5 border border-line" role="group" aria-label="正文字号">
-            {FONT_OPTIONS.map((opt) => (
-              <button
-                key={opt.size}
-                type="button"
-                onClick={() => setArticleFontSize(opt.size)}
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
-                  articleFontSize === opt.size ? "bg-primary text-on-primary" : "text-mut hover:text-on"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="ml-auto w-[132px]"
+            ariaLabel="正文字号"
+            value={articleFontSize}
+            onChange={(v) => setArticleFontSize(v)}
+            options={FONT_OPTIONS.map((opt) => ({ value: opt.size, label: opt.label }))}
+          />
         </div>
       </div>
 

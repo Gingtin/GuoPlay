@@ -19,6 +19,8 @@ function useMobileBarScrub({
   const [barPct, setBarPct] = useState<number | null>(null);
   const activePointerId = useRef<number | null>(null);
   const lastPctRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const pendingPctRef = useRef<number | null>(null);
 
   const barPctAt = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
     const r = barEl?.getBoundingClientRect();
@@ -33,12 +35,20 @@ function useMobileBarScrub({
     const pct = barPctAt(barEl, clientX, clientY);
     if (pct == null) return null;
     lastPctRef.current = pct;
-    setBarPct(pct);
+    pendingPctRef.current = pct;
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        if (pendingPctRef.current !== null) setBarPct(pendingPctRef.current);
+      });
+    }
     return pct;
   };
 
   const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (activePointerId.current !== null || e.button !== 0) return;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+    if (vw > 0 && (e.clientX <= 16 || e.clientX >= vw - 16)) return;
     e.stopPropagation();
     onInteract?.();
     onTrace?.("seek.input.down", { input: "mobile_bar" });
@@ -59,6 +69,8 @@ function useMobileBarScrub({
   const onBarUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (activePointerId.current !== e.pointerId) return;
     activePointerId.current = null;
+    if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    pendingPctRef.current = null;
     e.stopPropagation();
     onInteract?.();
     const el = e.currentTarget as HTMLElement;
@@ -76,6 +88,8 @@ function useMobileBarScrub({
   const onBarCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (activePointerId.current !== e.pointerId) return;
     activePointerId.current = null;
+    if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    pendingPctRef.current = null;
     e.stopPropagation();
     lastPctRef.current = null;
     setBarPct(null);
@@ -98,14 +112,15 @@ type MobileFeedMiniBarProps = {
   duration: number;
   rotated?: boolean;
   paused?: boolean;
+  onInteract?: () => void;
   onTogglePlay?: () => void;
   onSeek: (target: number) => void;
   onTrace?: (event: string, data?: Record<string, unknown>) => void;
 };
 
-export function MobileFeedMiniBar({ duration, rotated, paused = false, onTogglePlay, onSeek, onTrace }: MobileFeedMiniBarProps) {
+export function MobileFeedMiniBar({ duration, rotated, paused = false, onInteract, onTogglePlay, onSeek, onTrace }: MobileFeedMiniBarProps) {
   const { time } = usePlaybackProgress();
-  const { barPct, barProps } = useMobileBarScrub({ duration, rotated, onSeek, onTrace });
+  const { barPct, barProps } = useMobileBarScrub({ duration, rotated, onInteract, onSeek, onTrace });
 
   const barProgress = barPct ?? (duration ? time / duration : 0);
 
@@ -252,7 +267,7 @@ export function MobileFullscreenControls({
         className="absolute inset-x-0 bottom-0 h-28 pointer-events-none z-20"
         style={{ background: "linear-gradient(0deg, rgba(11,11,15,.82) 0%, rgba(11,11,15,.35) 55%, transparent 100%)" }}
       />
-      <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: rotated || vpLandscape ? 48 : "calc(var(--sab, 0px) + 54px)", height: 26 }}>
+      <div className="absolute inset-x-0 z-30" style={{ bottom: rotated || vpLandscape ? 48 : "calc(var(--sab, 0px) + 54px)", height: 26, paddingLeft: rotated ? 18 : "max(18px, var(--sal, 0px))", paddingRight: rotated ? 18 : "max(18px, var(--sar, 0px))" }}>
         <div className="relative h-full" style={{ touchAction: "none" }} {...barProps}>
           <div className={`absolute inset-x-0 bottom-[10px] rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
             style={{ background: "rgba(255,255,255,.28)" }}>
@@ -266,8 +281,8 @@ export function MobileFullscreenControls({
         </div>
       </div>
       <div
-        className="absolute inset-x-0 z-40 flex items-center gap-2 px-4"
-        style={{ bottom: rotated || vpLandscape ? 10 : "calc(var(--sab, 0px) + 10px)" }}
+        className="absolute inset-x-0 z-40 flex items-center gap-2"
+        style={{ bottom: rotated || vpLandscape ? 10 : "calc(var(--sab, 0px) + 10px)", paddingLeft: rotated ? 18 : "max(18px, var(--sal, 0px))", paddingRight: rotated ? 18 : "max(18px, var(--sar, 0px))" }}
         onPointerDown={(e) => { e.stopPropagation(); onInteract?.(); }}
       >
         <button

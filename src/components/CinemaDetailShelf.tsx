@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { fmt } from "../api";
 import type { Episode } from "../types";
-import { Avatar } from "./ui";
+import { Avatar, SegmentedControl } from "./ui";
 import { CommentsPanel, EpisodesPanel } from "./Panels";
 import {
   IChevR, IClock, ICommentF, IFileText, IRefresh, IStar, IStarF,
@@ -38,6 +38,7 @@ type Props = {
   onToggleSkipTail: () => void;
   onFailoverLine: () => void;
   onCancelSleepTimer: () => void;
+  onSetSleepTimer?: (minutes: number | null) => void;
   onOpenArticle: () => void;
   onPrevVideo?: () => void;
   onNextVideo?: () => void;
@@ -75,12 +76,15 @@ export default function CinemaDetailShelf({
   onToggleSkipTail,
   onFailoverLine,
   onCancelSleepTimer,
+  onSetSleepTimer,
   onOpenArticle,
   onPrevVideo,
   onNextVideo,
 }: Props) {
   const [descOpen, setDescOpen] = useState(false);
   const [asc, setAsc] = useState(true);
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const shelfRef = useRef<HTMLDivElement>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
 
   const epList = useMemo(() => (asc ? episodes : [...episodes].reverse()), [asc, episodes]);
@@ -97,7 +101,7 @@ export default function CinemaDetailShelf({
   }, [episodes.length, asc]);
 
   return (
-    <div className="cinema-detail-shelf flex-1 scroll-y bg-bg px-4 pt-3.5 pb-10">
+    <div ref={shelfRef} className="cinema-detail-shelf flex-1 scroll-y bg-bg px-4 pt-3.5" style={{ paddingBottom: "calc(var(--sab, 0px) + 40px)" }}>
       <div className="max-w-3xl mx-auto">
         {/* 标题与评分元信息 */}
         <div className="flex items-start justify-between gap-3">
@@ -116,33 +120,66 @@ export default function CinemaDetailShelf({
               {hot > 0 && <span>热度 {fmt(hot)}</span>}
             </div>
           </div>
-          {(sleepTimerDeadline || sleepTimerMinutes === -1) && (
-            <button
-              type="button"
-              onClick={onCancelSleepTimer}
-              className="shrink-0 px-2.5 py-1 rounded-full bg-s2 border border-line text-[11px] font-semibold text-amber flex items-center gap-1 pressable"
-              title="点击取消睡眠定时"
-            >
-              <IClock size={12} />
-              <span>
-                {sleepTimerMinutes === -1
-                  ? "本集停"
-                  : `${Math.max(1, Math.ceil(((sleepTimerDeadline || 0) - Date.now()) / 60000))}m`}
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (onSetSleepTimer) setSleepOpen((v) => !v);
+              else if (sleepTimerDeadline || sleepTimerMinutes === -1) onCancelSleepTimer();
+            }}
+            className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 pressable transition-colors ${
+              sleepTimerDeadline || sleepTimerMinutes === -1
+                ? "bg-s2 text-amber"
+                : "bg-s2/80 text-mut hover:text-on"
+            }`}
+            title="睡眠定时"
+          >
+            <IClock size={12} />
+            <span>
+              {sleepTimerMinutes === -1
+                ? "本集停"
+                : sleepTimerDeadline
+                  ? `${Math.max(1, Math.ceil((sleepTimerDeadline - Date.now()) / 60000))}m`
+                  : "定时"}
+            </span>
+          </button>
         </div>
 
-        {/* 简洁四键操作条 */}
+        {sleepOpen && onSetSleepTimer && (
+          <div className="grid grid-cols-6 gap-1.5 mt-3 p-1.5 rounded-[13px] bg-s2/75">
+            {([
+              [null, "关闭"],
+              [15, "15m"],
+              [30, "30m"],
+              [45, "45m"],
+              [60, "60m"],
+              [-1, "本集"],
+            ] as const).map(([val, label]) => {
+              const activeTimer = sleepTimerMinutes === val;
+              return (
+                <button
+                  key={String(val)}
+                  type="button"
+                  onClick={() => { onSetSleepTimer(val); setSleepOpen(false); }}
+                  className={`h-8 rounded-[9px] text-[11px] font-semibold transition-colors pressable ${
+                    activeTimer ? "bg-primary text-on-primary shadow-xs" : "bg-s1 text-mut hover:text-on"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 简洁四键操作条（无硬边框瓷砖） */}
         <div className="grid grid-cols-4 gap-2 mt-3.5">
           <button
             type="button"
             onClick={onToggleFav}
             aria-pressed={faved}
-            className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl border text-[11px] font-semibold pressable transition-colors ${
-              faved ? "bg-pc text-primary" : "bg-s1 border-line text-on hover:bg-s2"
+            className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-[13px] text-[11px] font-semibold pressable transition-colors ${
+              faved ? "bg-pc text-primary" : "bg-s2/80 text-on hover:bg-s3"
             }`}
-            style={faved ? { borderColor: "var(--p-primary-30)" } : undefined}
           >
             {faved ? <IStarF size={17} className="text-amber" /> : <IStar size={17} />}
             <span>{faved ? "已追剧" : "追剧"}</span>
@@ -151,10 +188,9 @@ export default function CinemaDetailShelf({
           <button
             type="button"
             onClick={onToggleSkipHead}
-            className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl border text-[11px] font-semibold pressable transition-colors ${
-              skipHead ? "bg-pc text-primary" : "bg-s1 border-line text-on hover:bg-s2"
+            className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-[13px] text-[11px] font-semibold pressable transition-colors ${
+              skipHead ? "bg-pc text-primary" : "bg-s2/80 text-on hover:bg-s3"
             }`}
-            style={skipHead ? { borderColor: "var(--p-primary-30)" } : undefined}
           >
             <IClock size={16} />
             <span>{skipHead ? `跳头 ${skipHead}s` : "设片头"}</span>
@@ -163,10 +199,9 @@ export default function CinemaDetailShelf({
           <button
             type="button"
             onClick={onToggleSkipTail}
-            className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl border text-[11px] font-semibold pressable transition-colors ${
-              skipTail ? "bg-s2 text-amber" : "bg-s1 border-line text-on hover:bg-s2"
+            className={`flex flex-col items-center justify-center gap-1 py-2.5 rounded-[13px] text-[11px] font-semibold pressable transition-colors ${
+              skipTail ? "bg-pc text-amber" : "bg-s2/80 text-on hover:bg-s3"
             }`}
-            style={skipTail ? { borderColor: "var(--p-amber-35)" } : undefined}
           >
             <IClock size={16} />
             <span>{skipTail ? `跳尾 ${skipTail}s` : "设片尾"}</span>
@@ -177,7 +212,7 @@ export default function CinemaDetailShelf({
             onClick={onFailoverLine}
             disabled={switchingLine || !restPoolAvailable}
             title={restPoolAvailable ? "切换备用线路" : "当前标准内容空间不支持多线路切换"}
-            className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl bg-s1 border border-line text-on hover:bg-s2 text-[11px] font-semibold pressable disabled:opacity-45"
+            className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-[13px] bg-s2/80 text-on hover:bg-s3 text-[11px] font-semibold pressable disabled:opacity-45"
           >
             <IRefresh size={16} className={switchingLine ? "animate-spin" : ""} />
             <span>{switchingLine ? "切线中" : "换线"}</span>
@@ -214,15 +249,15 @@ export default function CinemaDetailShelf({
             </div>
 
             {chunks.length > 0 && (
-              <div className="scroll-x flex items-center gap-1.5 pb-2">
+              <div className="scroll-x -mx-4 px-4 flex items-center gap-1.5 pb-2">
                 {chunks.map((c) => (
                   <button
                     key={c.label}
                     type="button"
                     onClick={() => {
-                      document.getElementById(`ep-btn-${c.startEp}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                      shelfRef.current?.querySelector(`[data-ep-btn="${c.startEp}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
                     }}
-                    className="shrink-0 px-2.5 py-1 rounded-lg bg-s1 border border-line text-[11px] text-mut hover:text-on pressable"
+                    className="shrink-0 px-2.5 py-1 rounded-lg bg-s2 text-[11px] text-mut hover:text-on pressable"
                   >
                     {c.label}
                   </button>
@@ -237,12 +272,13 @@ export default function CinemaDetailShelf({
                   <button
                     key={e.ep_num}
                     id={`ep-btn-${e.ep_num}`}
+                    data-ep-btn={e.ep_num}
                     type="button"
                     onClick={() => onSelectEp(e.ep_num)}
-                    className={`h-10 rounded-xl text-[12px] font-semibold transition-all pressable tabular-nums ${
+                    className={`h-11 rounded-[10px] text-[12.5px] font-semibold transition-all pressable tabular-nums ${
                       isCur
-                        ? "bg-primary text-on-primary shadow-xs"
-                        : "bg-s1 border border-line text-on hover:border-primary"
+                        ? "bg-primary text-on-primary shadow-[0_2px_10px_var(--p-glow)]"
+                        : "bg-s2 hover:bg-s3 text-on"
                     }`}
                   >
                     {e.ep_num}
@@ -393,24 +429,18 @@ export function DesktopCinemaDock({
   onClose: () => void;
 }) {
   return (
-    <aside className="w-[340px] shrink-0 border-l border-line bg-s1 flex flex-col min-h-0">
-      <div className="shrink-0 flex items-center gap-1 px-3 py-2.5 border-b border-line">
-        {([
-          ["episodes", "选集"],
-          ["detail", "详情"],
-          ...(restPoolAvailable ? ([["comments", "评论"]] as const) : []),
-        ] as const).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => onTab(k)}
-            className={`flex-1 h-8 rounded-lg text-[12px] font-semibold transition-colors pressable ${
-              tab === k ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on hover:bg-s2"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+    <aside className="w-[340px] shrink-0 desktop-dock flex flex-col min-h-0">
+      <div className="shrink-0 px-3 py-2.5 border-b border-line">
+        <SegmentedControl
+          ariaLabel="剧集侧栏"
+          value={tab}
+          onChange={(k) => onTab(k)}
+          options={[
+            { value: "episodes", label: "选集" },
+            { value: "detail", label: "详情" },
+            ...(restPoolAvailable ? [{ value: "comments" as const, label: "评论" }] : []),
+          ]}
+        />
       </div>
 
       <div className="flex-1 min-h-0">

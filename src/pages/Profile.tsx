@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { APP_VERSION, fmt, fmtTime, platform } from "../api";
+import { APP_VERSION, fmt, fmtTime, isMobile, platform } from "../api";
 import { fetchVideoDetail, getActiveLineKey } from "../queries";
 import type { Detail } from "../types";
 import { useStore, type WatchProgress } from "../store";
-import { Avatar, Empty, Img, Modal, useLongPress } from "../components/ui";
+import { Avatar, Empty, Img, Modal, SegmentedControl, useLongPress } from "../components/ui";
 import SpaceSwitchModal from "../components/SpaceSwitchModal";
 import { IChevR, IClock, IClose, ILockF, ILogout, IPlayF, ISettings, IStar, ITrash, IUser } from "../icons";
 
@@ -19,6 +19,7 @@ function ProfileCard({
   detail,
   progress,
   tab,
+  showRemove,
   onOpen,
   onLongAction,
   onQuickRemove,
@@ -26,6 +27,7 @@ function ProfileCard({
   detail: Detail;
   progress?: WatchProgress;
   tab: "fav" | "history";
+  showRemove: boolean;
   onOpen: () => void;
   onLongAction: () => void;
   onQuickRemove: () => void;
@@ -49,11 +51,11 @@ function ProfileCard({
             style={{ background: "linear-gradient(to top, rgba(0, 0, 0, 0.7), transparent)" }}
           />
           {progress ? (
-            <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur-md text-[9.5px] font-semibold text-white/95 border border-white/10 tabular-nums">
+            <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-black/78 text-[9.5px] font-semibold text-white/95 border border-white/12 tabular-nums">
               {done ? "已看完" : `第${progress.ep}集${progress.t > 3 ? ` · ${fmtTime(progress.t)}` : ""}`}
             </span>
           ) : (
-            <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[9.5px] font-semibold text-white/95 border border-white/10 tabular-nums">
+            <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-black/78 text-[9.5px] font-semibold text-white/95 border border-white/12 tabular-nums">
               {detail.is_finished ? "完结" : `${detail.episode_count || detail.episodes?.length || 1}集`}
             </span>
           )}
@@ -70,18 +72,22 @@ function ProfileCard({
         </div>
       </button>
 
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onQuickRemove();
-        }}
-        aria-label={tab === "fav" ? `移除收藏 ${detail.title}` : `删除记录 ${detail.title}`}
-        title={tab === "fav" ? "移出收藏" : "删除记录"}
-        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/60 hover:bg-danger text-white/85 hover:text-white border border-white/15 flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity pressable"
-      >
-        <IClose size={11} />
-      </button>
+      {(!isMobile || showRemove) && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onQuickRemove();
+          }}
+          aria-label={tab === "fav" ? `移除收藏 ${detail.title}` : `删除记录 ${detail.title}`}
+          title={tab === "fav" ? "移出收藏" : "删除记录"}
+          className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 hover:bg-danger text-white/90 hover:text-white border border-white/15 flex items-center justify-center transition-opacity pressable ${
+            showRemove ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          }`}
+        >
+          <IClose size={12} />
+        </button>
+      )}
     </div>
   );
 }
@@ -121,6 +127,7 @@ export default function Profile({ wide }: { wide: boolean }) {
   detailMapRef.current = detailMap;
   const [loading, setLoading] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [editMode, setEditMode] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [actionItem, setActionItem] = useState<Detail | null>(null);
   const [spaceOpen, setSpaceOpen] = useState(false);
@@ -222,8 +229,8 @@ export default function Profile({ wide }: { wide: boolean }) {
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 px-4 pb-2 flex items-center gap-2 max-w-4xl mx-auto w-full" style={{ paddingTop: "calc(var(--sat, 0px) + 14px)" }}>
-        <div className="text-[22px] font-bold text-on leading-none">我的</div>
+      <div className="shrink-0 apple-glass-chrome border-b border-line px-4 pb-2.5 flex items-center gap-2 max-w-4xl mx-auto w-full" style={{ paddingTop: "calc(var(--sat, 0px) + 12px)" }}>
+        <h1 className="text-[28px] font-bold tracking-[-0.025em] text-on leading-none">我的</h1>
         <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
@@ -249,76 +256,87 @@ export default function Profile({ wide }: { wide: boolean }) {
         className="flex-1 scroll-y px-4 pt-2 pb-24 max-w-4xl mx-auto w-full"
         style={{ paddingBottom: "calc(var(--sab, 0px) + 96px)" }}
       >
-        {/* 资料卡 */}
-        {user ? (
-          <div className="rounded-(--r-lg) bg-s1 border border-line p-4 elev-1 flex items-center gap-3.5 a-rise">
-            <Avatar size={54} name={user.nickname} hue={350} ring />
-            <div className="flex-1 min-w-0">
-              <div className="text-[16px] font-bold text-on truncate">{user.nickname}</div>
-              <div className="text-[11px] text-mut mt-0.5">@{user.username} · ID {user.id}</div>
-              <div className="flex gap-4 mt-2 text-[11px] text-mut tabular-nums">
-                <span>追剧收藏 <b className="text-on">{fmt(user.counts?.collect || favs.length)}</b></span>
-                <span>观看历史 <b className="text-on">{history.length}</b></span>
+        {/* Apple Account 风格资料卡 */}
+        <div className="ios-grouped a-rise">
+          {user ? (
+            <div className="p-4 flex items-center gap-3.5">
+              <Avatar size={54} name={user.nickname} hue={350} />
+              <div className="flex-1 min-w-0">
+                <div className="text-[17px] font-bold tracking-[-0.015em] text-on truncate">{user.nickname}</div>
+                <div className="text-[11.5px] text-mut mt-0.5 truncate">@{user.username} · ID {user.id}</div>
               </div>
+              <button onClick={async () => { await logout(); }}
+                className="w-9 h-9 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on pressable" aria-label="退出登录">
+                <ILogout size={17} />
+              </button>
             </div>
-            <button onClick={async () => { await logout(); }}
-              className="w-9 h-9 rounded-full bg-s2 border border-line flex items-center justify-center text-mut hover:text-on pressable" aria-label="退出登录">
-              <ILogout size={17} />
+          ) : restPoolAvailable ? (
+            <button onClick={() => setLoginOpen(true)}
+              className="w-full text-left p-4 flex items-center gap-3.5 pressable hover:bg-hover transition-colors">
+              <Avatar size={54} icon={<IUser size={24} />} hue={350} />
+              <div className="flex-1 min-w-0">
+                <div className="text-[17px] font-bold tracking-[-0.015em] text-on">未登录</div>
+                <div className="text-[11.5px] text-mut mt-0.5 truncate">登录可同步云端收藏与追剧进度</div>
+              </div>
+              <span className="flex items-center gap-0.5 h-8 pl-3 pr-2 rounded-full bg-primary text-on-primary text-[11.5px] font-semibold shrink-0">
+                登录<IChevR size={13} />
+              </span>
+            </button>
+          ) : (
+            <div className="p-4 flex items-center gap-3.5">
+              <Avatar size={54} icon={<IUser size={24} />} hue={350} />
+              <div className="flex-1 min-w-0">
+                <div className="text-[17px] font-bold tracking-[-0.015em] text-on truncate">{sourceConfigured ? "本地片库" : "尚未导入数据源"}</div>
+                <div className="text-[11.5px] text-mut mt-0.5 truncate">收藏、进度与历史仅保存在当前空间</div>
+              </div>
+              {!sourceConfigured && sourceProfileReady && (
+                <button onClick={() => push({ kind: "settings" })} className="px-3.5 h-8 rounded-full bg-primary text-on-primary text-[11.5px] font-semibold shrink-0 pressable">去导入</button>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-2 divide-x divide-line bg-s2/40">
+            <button type="button" onClick={() => { setTab("fav"); setFilter("all"); setEditMode(false); }} className="py-2.5 px-4 text-left hover:bg-hover transition-colors">
+              <div className="text-[17px] font-bold text-on tabular-nums leading-tight">{user ? fmt(user.counts?.collect || favs.length) : favs.length}</div>
+              <div className="text-[10.5px] text-mut mt-0.5">追剧收藏</div>
+            </button>
+            <button type="button" onClick={() => { setTab("history"); setFilter("all"); setEditMode(false); }} className="py-2.5 px-4 text-left hover:bg-hover transition-colors">
+              <div className="text-[17px] font-bold text-on tabular-nums leading-tight">{history.length}</div>
+              <div className="text-[10.5px] text-mut mt-0.5">观看历史</div>
             </button>
           </div>
-        ) : restPoolAvailable ? (
-          <button onClick={() => setLoginOpen(true)}
-            className="w-full text-left rounded-(--r-lg) bg-s1 border border-line p-4 elev-1 flex items-center gap-3.5 pressable a-rise">
-            <Avatar size={54} icon={<IUser size={24} />} hue={350} ring />
-            <div className="flex-1 min-w-0">
-              <div className="text-[16px] font-bold text-on">未登录</div>
-              <div className="text-[11px] text-mut mt-0.5">本地已保存收藏与追剧进度，登录可同步云端</div>
-              <div className="flex gap-4 mt-2 text-[11px] text-mut tabular-nums">
-                <span>追剧收藏 <b className="text-on">{favs.length}</b></span>
-                <span>观看历史 <b className="text-on">{history.length}</b></span>
-              </div>
-            </div>
-            <span className="flex items-center gap-0.5 h-8 pl-3 pr-2 rounded-full bg-primary text-on-primary text-[11.5px] font-bold shrink-0">
-              登录<IChevR size={13} />
-            </span>
-          </button>
-        ) : (
-          <div className="w-full rounded-(--r-lg) bg-s1 border border-line p-4 elev-1 flex items-center gap-3.5 a-rise">
-            <Avatar size={54} icon={<IUser size={24} />} hue={350} ring />
-            <div className="flex-1 min-w-0">
-              <div className="text-[16px] font-bold text-on">{sourceConfigured ? "本地片库" : "尚未导入数据源"}</div>
-              <div className="text-[11px] text-mut mt-0.5">收藏、进度与历史仅保存在当前空间</div>
-              <div className="flex gap-4 mt-2 text-[11px] text-mut tabular-nums">
-                <span>追剧收藏 <b className="text-on">{favs.length}</b></span>
-                <span>观看历史 <b className="text-on">{history.length}</b></span>
-              </div>
-            </div>
-            {!sourceConfigured && sourceProfileReady && (
-              <button onClick={() => push({ kind: "settings" })} className="px-3 h-8 rounded-full bg-primary text-on-primary text-[11.5px] font-bold shrink-0 pressable">去导入</button>
-            )}
-          </div>
-        )}
+        </div>
 
-        {/* Tab 栏 + 清空历史 */}
+        {/* Tab 栏 + 管理/清空历史 */}
         <div className="flex items-center justify-between mt-4 gap-2">
-          <div className="flex flex-1 bg-s2 border border-line rounded-(--r-ctl) p-1">
-            {([["fav", "我的收藏"], ["history", "观看历史"]] as const).map(([k, l]) => (
-              <button key={k} onClick={() => {
-                if (tab !== k) {
-                  setTab(k);
-                  setFilter("all");
-                }
-              }}
-                className={`flex-1 h-8 rounded-(--r-ctl) text-[12px] font-semibold pressable transition-colors ${
-                  tab === k ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"
-                }`}>{l}</button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="flex-1"
+            ariaLabel="个人媒体库分类"
+            value={tab}
+            onChange={(k) => {
+              if (tab !== k) {
+                setTab(k);
+                setFilter("all");
+                setEditMode(false);
+              }
+            }}
+            options={[{ value: "fav", label: "我的收藏" }, { value: "history", label: "观看历史" }]}
+          />
+          {isMobile && ids.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setEditMode((v) => !v)}
+              className={`px-3 h-8 rounded-[10px] text-[11.5px] font-semibold pressable transition-colors shrink-0 ${
+                editMode ? "bg-primary text-on-primary" : "bg-s2 text-mut hover:text-on"
+              }`}
+            >
+              {editMode ? "完成" : "管理"}
+            </button>
+          )}
           {tab === "history" && history.length > 0 && (
             <button
               type="button"
               onClick={() => setConfirmClearOpen(true)}
-              className="px-3 h-8 rounded-full bg-s2 border border-line text-[11.5px] text-mut hover:text-danger pressable transition-colors shrink-0 flex items-center gap-1"
+              className="px-3 h-8 rounded-[10px] bg-s2 text-[11.5px] text-mut hover:text-danger pressable transition-colors shrink-0 flex items-center gap-1"
               title="清空观看历史"
             >
               <ITrash size={12} />
@@ -347,7 +365,7 @@ export default function Profile({ wide }: { wide: boolean }) {
                 </button>
               ))}
             </div>
-            <div className="flex-1 min-w-[150px] flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-s2 border border-line">
+            <div className="flex-1 min-w-[150px] flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] bg-s2">
               <input
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
@@ -371,7 +389,17 @@ export default function Profile({ wide }: { wide: boolean }) {
 
         <div className="mt-3">
           {loading && !orderedCards.length ? (
-            <div className="flex justify-center py-8"><div className="w-7 h-7 spinner" /></div>
+            <div className={`grid ${wide ? "grid-cols-4 sm:grid-cols-5" : "grid-cols-3"} gap-2.5`}>
+              {Array.from({ length: Math.min(Math.max(ids.length, 3), wide ? 10 : 6) }).map((_, i) => (
+                <div key={i} className="w-full">
+                  <div className="w-full aspect-[3/4] rounded-[14px] shimmer border border-line" />
+                  <div className="pt-1.5 px-0.5">
+                    <div className="w-4/5 h-3 shimmer rounded-md mb-1" />
+                    <div className="w-1/2 h-2.5 shimmer rounded-md opacity-75" />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : filteredCards.length ? (
             <div className={`grid ${wide ? "grid-cols-4 sm:grid-cols-5" : "grid-cols-3"} gap-2.5`}>
               {filteredCards.map((c) => (
@@ -380,7 +408,8 @@ export default function Profile({ wide }: { wide: boolean }) {
                   detail={c}
                   progress={getProgress(c.id)}
                   tab={tab}
-                  onOpen={() => openCard(c)}
+                  showRemove={editMode}
+                  onOpen={() => (isMobile && editMode ? setActionItem(c) : openCard(c))}
                   onLongAction={() => setActionItem(c)}
                   onQuickRemove={() => removeEntry(c)}
                 />

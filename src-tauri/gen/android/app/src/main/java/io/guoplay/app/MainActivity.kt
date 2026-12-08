@@ -2,10 +2,13 @@ package io.guoplay.app
 
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -26,7 +29,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -49,6 +55,10 @@ class MainActivity : TauriActivity() {
   private var lostSinceLastAvailable: Boolean = false
   private var media3Controller: Media3PlayerController? = null
   private val insetTargets = mutableListOf<View>()
+  private var displayManager: DisplayManager? = null
+  private var displayListener: DisplayManager.DisplayListener? = null
+  private var gestureExclusionEnabled = false
+  private var gestureExclusionLayoutListener: View.OnLayoutChangeListener? = null
   private val delayedSyncRunnable = Runnable { syncInsetsToWeb() }
   private val requestInsetsRunnable = Runnable {
     if (isFinishing || isDestroyed) return@Runnable
@@ -117,6 +127,15 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setPlaybackActive(@Suppress("UNUSED_PARAMETER") playing: Boolean) {
     }
+
+    @JavascriptInterface
+    fun setGestureExclusion(enabled: Boolean) {
+      webView.post {
+        if (!isTrustedAppOrigin(webView.url)) return@post
+        gestureExclusionEnabled = enabled
+        updateGestureExclusionRects(webView)
+      }
+    }
   }
 
   private fun registerNetworkChangeCallback() {
@@ -165,6 +184,10 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun isMultiWindowCompat(): Boolean {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode
+  }
+
   private fun attachInsetsListener(target: View?) {
     target ?: return
     if (!insetTargets.contains(target)) {
@@ -181,10 +204,11 @@ class MainActivity : TauriActivity() {
       val rawTopPx = maxOf(statusBarInsets.top, topBarInsets.top, cutout?.safeInsetTop ?: 0)
       val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
       val statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
+      val inMultiWindow = isMultiWindowCompat()
 
       if (rawTopPx > 0) {
-        lastTopDp = (rawTopPx / density).toInt()
-      } else if (!statusVisible && !isPortrait) {
+        lastTopDp = ceil(rawTopPx / density).toInt()
+      } else if (inMultiWindow || (!statusVisible && !isPortrait)) {
         lastTopDp = 0
       } else if (lastTopDp == 0) {
         lastTopDp = fallbackStatusBarTopDp()
@@ -193,13 +217,82 @@ class MainActivity : TauriActivity() {
       val bottomPx = maxOf(navBarInsets.bottom, cutout?.safeInsetBottom ?: 0)
       val leftPx = maxOf(topBarInsets.left, navBarInsets.left, cutout?.safeInsetLeft ?: 0)
       val rightPx = maxOf(topBarInsets.right, navBarInsets.right, cutout?.safeInsetRight ?: 0)
-      lastBottomDp = (bottomPx / density).toInt()
-      lastLeftDp = (leftPx / density).toInt()
-      lastRightDp = (rightPx / density).toInt()
+      lastBottomDp = ceil(bottomPx / density).toInt()
+      lastLeftDp = ceil(leftPx / density).toInt()
+      lastRightDp = ceil(rightPx / density).toInt()
       hasInsets = true
       syncInsetsToWeb()
       insets
     }
+  }
+
+  private fun applyWindowCutoutAndColorMode() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+      window.isStatusBarContrastEnforced = false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      window.colorMode = ActivityInfo.COLOR_MODE_HDR
+    }
+    val lp = window.attributes
+    val desiredCutoutMode = when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+      else -> lp.layoutInDisplayCutoutMode
+    }
+    if (lp.layoutInDisplayCutoutMode != desiredCutoutMode) {
+      lp.layoutInDisplayCutoutMode = desiredCutoutMode
+      window.attributes = lp
+    }
+  }
+
+  private fun applyPreferredMaxRefreshRate() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    val disp = display ?: return
+    val currentMode = disp.mode ?: return
+    val maxMode = disp.supportedModes
+      .filter {
+        it.physicalWidth == currentMode.physicalWidth &&
+          it.physicalHeight == currentMode.physicalHeight
+      }
+      .maxByOrNull { it.refreshRate }
+      ?: return
+    val lp = window.attributes
+    if (lp.preferredDisplayModeId != maxMode.modeId) {
+      lp.preferredDisplayModeId = maxMode.modeId
+      window.attributes = lp
+    }
+  }
+
+  private fun registerDisplayListener() {
+    val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+    displayManager = dm
+    val listener = object : DisplayManager.DisplayListener {
+      override fun onDisplayAdded(displayId: Int) = Unit
+      override fun onDisplayRemoved(displayId: Int) = Unit
+      override fun onDisplayChanged(displayId: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && display?.displayId == displayId) {
+          applyPreferredMaxRefreshRate()
+          requestAllInsets()
+        }
+      }
+    }
+    dm.registerDisplayListener(listener, null)
+    displayListener = listener
+  }
+
+  private fun updateGestureExclusionRects(view: View) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    if (!gestureExclusionEnabled || view.width <= 0 || view.height <= 0) {
+      ViewCompat.setSystemGestureExclusionRects(view, emptyList())
+      return
+    }
+    val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
+    val bandHeightPx = (120f * density).roundToInt().coerceAtMost(view.height)
+    val rect = Rect(0, view.height - bandHeightPx, view.width, view.height)
+    ViewCompat.setSystemGestureExclusionRects(view, listOf(rect))
   }
 
   private fun requestAllInsets() {
@@ -228,25 +321,18 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+    )
     super.onCreate(savedInstanceState)
+    applyWindowCutoutAndColorMode()
     registerNetworkChangeCallback()
-
-    // 请求设备最高支持的刷新率（支持 120Hz 高刷屏）
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val disp = display
-      val modes = disp?.supportedModes
-      val maxMode = modes?.maxByOrNull { it.refreshRate }
-      maxMode?.let {
-        val lp = window.attributes
-        lp.preferredDisplayModeId = it.modeId
-        window.attributes = lp
-      }
-    }
+    registerDisplayListener()
+    applyPreferredMaxRefreshRate()
 
     // 监听屏幕挖孔与导航栏 Insets 并注入 CSS 变量 --sat / --sab / --sal / --sar
     attachInsetsListener(window.decorView)
-    attachInsetsListener(findViewById(android.R.id.content))
     requestAllInsets()
   }
 
@@ -270,6 +356,15 @@ class MainActivity : TauriActivity() {
     media3Controller?.onPipModeChanged(isInPictureInPictureMode)
   }
 
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    applyWindowCutoutAndColorMode()
+    applyPreferredMaxRefreshRate()
+    media3Controller?.onHostConfigurationChanged()
+    requestAllInsets()
+    currentWebView?.let { updateGestureExclusionRects(it) }
+  }
+
   override fun onResume() {
     super.onResume()
     media3Controller?.onHostResume()
@@ -285,7 +380,14 @@ class MainActivity : TauriActivity() {
       media3Controller = it
     }
     media3.attachWebView(webView)
-    attachInsetsListener(webView)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+    }
+    val exclusionListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+      updateGestureExclusionRects(v)
+    }
+    gestureExclusionLayoutListener = exclusionListener
+    webView.addOnLayoutChangeListener(exclusionListener)
     val delegate: WebViewClient? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       webView.webViewClient
     } else if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_CLIENT)) {
@@ -412,6 +514,15 @@ class MainActivity : TauriActivity() {
   override fun onDestroy() {
     window.decorView.removeCallbacks(requestInsetsRunnable)
     currentWebView?.removeCallbacks(delayedSyncRunnable)
+    gestureExclusionLayoutListener?.let { listener ->
+      currentWebView?.removeOnLayoutChangeListener(listener)
+    }
+    gestureExclusionLayoutListener = null
+    displayListener?.let { listener ->
+      displayManager?.unregisterDisplayListener(listener)
+    }
+    displayListener = null
+    displayManager = null
     for (target in insetTargets) {
       ViewCompat.setOnApplyWindowInsetsListener(target, null)
     }

@@ -98,10 +98,10 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 bg-canvas border-b border-line px-4 pb-3" style={{ paddingTop: "calc(var(--sat, 0px) + 12px)" }}>
+      <div className="shrink-0 apple-glass-chrome border-b border-line px-4 pb-3" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
         <div className="max-w-4xl mx-auto w-full flex items-end justify-between">
           <div className="flex items-end gap-2.5">
-            <span className="text-[22px] font-bold text-on leading-none">分类</span>
+            <h1 className="text-[28px] font-bold tracking-[-0.025em] text-on leading-none">分类</h1>
             <span className="text-[11px] text-mut pb-0.5 tabular-nums">{CHANNELS.length + (restPoolAvailable ? 1 : 0)} 个频道</span>
           </div>
 
@@ -111,11 +111,14 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
       <div className="flex-1 scroll-y pb-24 pt-4 max-w-4xl mx-auto w-full">
         {/* 排行榜入口 */}
         <button onClick={() => push({ kind: "ranks" })}
-          className="mx-4 mb-6 w-[calc(100%-2rem)] flex items-center gap-3.5 rounded-xl bg-s1 border border-line hover:border-primary px-4 py-3 text-left pressable transition-colors">
-          <span className="w-10 h-10 rounded-xl bg-s2 border border-line text-primary flex items-center justify-center shrink-0"><ITrophy size={19} /></span>
+          className="mx-4 mb-6 w-[calc(100%-2rem)] flex items-center gap-3.5 rounded-[16px] border border-line px-4 py-3.5 text-left pressable transition-all apple-card-frame"
+          style={{ background: "linear-gradient(135deg, rgba(255,214,10,0.14) 0%, rgba(255,55,95,0.10) 100%)" }}>
+          <span className="ios-badge shrink-0" style={{ width: 38, height: 38, borderRadius: 10, background: "linear-gradient(180deg, #FF9F0A 0%, #D97E00 100%)" }}>
+            <ITrophy size={19} />
+          </span>
           <span className="flex-1 min-w-0">
-            <span className="block text-[14.5px] font-bold text-on">排行榜</span>
-            <span className="block text-[11px] text-mut mt-0.5">热播榜 · 推荐榜 · 潜力榜</span>
+            <span className="block text-[15px] font-bold tracking-[-0.015em] text-on">排行榜</span>
+            <span className="block text-[11.5px] text-mut mt-0.5">热播榜 · 推荐榜 · 潜力榜</span>
           </span>
           <IChevR size={16} className="text-mut shrink-0" />
         </button>
@@ -126,13 +129,15 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
             <section key={c.cate} aria-label={c.name} className="mb-6 a-rise" style={{ animationDelay: `${Math.min(ci * 50, 300)}ms` }}>
               <button onClick={() => push({ kind: "channel", cate: c.cate, name: c.name })}
                 className="w-full flex items-center justify-between px-4 mb-3 text-left pressable group">
-                <span className="flex items-center gap-2 min-w-0">
-                  <span className="w-1.5 h-3.5 rounded-full bg-primary shrink-0" />
-                  <span className="text-[15px] font-bold text-on leading-tight shrink-0">{c.name}</span>
-                  <span className="text-[11px] text-mut truncate">{c.desc}</span>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1 text-[18px] font-bold tracking-[-0.02em] text-on leading-tight">
+                    <span>{c.name}</span>
+                    <IChevR size={16} className="text-mut group-hover:text-primary transition-colors" />
+                  </span>
+                  <span className="block text-[11.5px] text-mut truncate mt-0.5">{c.desc}</span>
                 </span>
-                <span className="flex items-center gap-0.5 text-[11.5px] font-medium text-mut group-hover:text-primary transition-colors shrink-0 ml-2">
-                  全部<IChevR size={14} />
+                <span className="text-[12px] font-medium text-mut group-hover:text-primary transition-colors shrink-0 ml-2">
+                  全部
                 </span>
               </button>
               <div className="scroll-x flex gap-3 px-4 snap-x">

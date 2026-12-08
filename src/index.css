@@ -174,6 +174,7 @@ html.theme-amoled {
   --p-spec-top: rgba(255, 255, 255, 0.12);
   --p-glass-chrome: rgba(0, 0, 0, 0.78);
   --p-glass-float: rgba(18, 18, 20, 0.86);
+  --p-glass-hud: rgba(12, 12, 14, 0.84);
   --p-s1-90: rgba(16, 16, 18, 0.88);
   --p-s2-50: rgba(24, 24, 27, 0.58);
   --p-s3-70: rgba(34, 34, 38, 0.74);
@@ -398,7 +399,20 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   transition: background var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
 .win-nav-item:hover { background: var(--p-hover); color: var(--p-on); }
-.win-nav-item.is-selected { background: var(--p-tint); color: var(--p-primary); font-weight: 600; }
+.win-nav-section {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--p-dim);
+  padding: 8px 11px 3px;
+  letter-spacing: 0.02em;
+}
+.win-sidebar.is-compact .win-nav-section { display: none; }
+.win-nav-item.is-selected {
+  background: var(--p-tint);
+  color: var(--p-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+}
 .win-nav-copy { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .win-nav-key {
   font-size: 10px; color: var(--p-dim); background: var(--p-s2); border: 1px solid var(--p-border);
@@ -828,6 +842,70 @@ html.theme-light .article-body { color: rgba(29,29,31,.86); }
 .hg-chip:focus-visible,
 .hg-chip-strong:focus-visible { outline: 2px solid var(--p-primary); outline-offset: 2px; }
 
+/* ——— Apple 原生控件原语（Segmented / Inset Hairline / Squircle Badge） ——— */
+.apple-seg {
+  display: flex;
+  align-items: center;
+  padding: 2.5px;
+  border-radius: 10px;
+  background: rgba(118, 118, 128, 0.24);
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.22);
+}
+html.theme-light .apple-seg {
+  background: rgba(118, 118, 128, 0.12);
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+.apple-seg-item {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7.5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--p-mut);
+  transition: background var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast);
+}
+.apple-seg-item:hover { color: var(--p-on); }
+.apple-seg-item[aria-selected="true"] {
+  background: var(--p-glass-segment);
+  color: var(--p-on);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0.5px 1px rgba(0, 0, 0, 0.14), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+}
+html.theme-light .apple-seg-item[aria-selected="true"] {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+.ios-grouped {
+  border-radius: 14px;
+  background: var(--p-s1);
+  border: 0.5px solid var(--p-border);
+  overflow: hidden;
+  box-shadow: var(--p-shadow-sm);
+}
+.ios-grouped > * + * {
+  position: relative;
+}
+.ios-grouped > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 54px;
+  right: 0;
+  height: 0.5px;
+  background: var(--p-border);
+  pointer-events: none;
+}
+.ios-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  flex-shrink: 0;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
 /* ===================================================================
    Android Media3 原生底层视频穿孔透明规则
    =================================================================== */
@@ -867,4 +945,17 @@ html.is-media3-active.is-media3-pip .hg-player-ui .player-root {
   height: 100% !important;
   z-index: 45 !important;
   background: transparent !important;
+}
+/* 三星 WebView / AMOLED 性能优化：Media3 穿孔期间禁用视频上方实时模糊采样，防止闪烁与离屏开销 */
+html.is-media3-active .hg-player-ui [class*="backdrop-blur"],
+html.is-media3-active .hg-player-ui .apple-glass-hud {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html.is-media3-active .hg-player-ui .hg-chip { background: rgba(16, 16, 20, 0.78); }
+html.is-media3-active .hg-player-ui .hg-chip-strong { background: rgba(16, 16, 20, 0.88); }
+html.theme-amoled .apple-glass-chrome {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(0, 0, 0, 0.92);
 }

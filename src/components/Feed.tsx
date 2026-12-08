@@ -14,7 +14,9 @@ import CinemaDetailShelf, { DesktopCinemaDock } from "./CinemaDetailShelf";
 import { playbackProgressStore } from "../playbackStore";
 import { INITIAL_MACHINE_STATE, playerStateReducer } from "../playerStateMachine";
 import { ArticlePanel, CommentsPanel, EpisodesPanel } from "./Panels";
+import LinePicker from "./LinePicker";
 import { hasOpenOverlay, pushBackHandler } from "../back";
+import { IClock, IRefresh } from "../icons";
 import { useMediaSession } from "../hooks/useMediaSession";
 import { getPlaybackCapabilities } from "../player/types";
 import { enterMedia3Pip, useMedia3Pip } from "../player/Media3Backend";
@@ -193,7 +195,8 @@ export default function Feed({
   const err = machine.status === "error" ? (machine.error || "播放异常") : "";
 
   /* 桌面右侧停靠面板默认打开，移动端全屏抽屉默认关闭 */
-  const [panel, setPanel] = useState<"episodes" | "comments" | "article" | "detail" | null>(null);
+  const [panel, setPanel] = useState<"episodes" | "comments" | "article" | "detail" | "sleep" | null>(null);
+  const [linePickerOpen, setLinePickerOpen] = useState(false);
   const [dockTab, setDockTab] = useState<"episodes" | "detail" | "comments">("episodes");
   const [dockOpen, setDockOpen] = useState(true);
   const [playTry, setPlayTry] = useState(0);
@@ -201,6 +204,15 @@ export default function Feed({
   useEffect(() => {
     if (!active) setControlsLocked(false);
   }, [active, setControlsLocked]);
+
+  useEffect(() => {
+    if (isDesktop) return undefined;
+    const w = window as unknown as { __GUOPLAY_ANDROID__?: { setGestureExclusion?: (enabled: boolean) => void } };
+    w.__GUOPLAY_ANDROID__?.setGestureExclusion?.(Boolean(active && fs));
+    return () => {
+      w.__GUOPLAY_ANDROID__?.setGestureExclusion?.(false);
+    };
+  }, [active, fs, isDesktop]);
   useEffect(() => () => {
     setControlsLocked(false);
   }, [setControlsLocked]);
@@ -219,15 +231,15 @@ export default function Feed({
       return undefined;
     }
     const deadlineTimer = window.setTimeout(expire, remaining);
-    const pollId = !isDesktop && !fs ? window.setInterval(() => {
+    const pollId = window.setInterval(() => {
       if (Date.now() >= sleepTimerDeadline) expire();
       else setTimerTick((t) => t + 1);
-    }, 10000) : null;
+    }, 15000);
     return () => {
       window.clearTimeout(deadlineTimer);
-      if (pollId !== null) window.clearInterval(pollId);
+      window.clearInterval(pollId);
     };
-  }, [sleepTimerDeadline, active, isDesktop, fs, setSleepTimer, toast]);
+  }, [sleepTimerDeadline, active, setSleepTimer, toast]);
 
   const [switchingLine, setSwitchingLine] = useState(false);
   const handleFailoverLine = useCallback(async () => {
@@ -287,6 +299,11 @@ export default function Feed({
   const lockArmedRef = useRef(false);
   const [scrub, setScrub] = useState<{ pct: number; target: number } | null>(null);
   const scrubTarget = useRef<number | null>(null);
+  const scrubRafRef = useRef<number | null>(null);
+  const pendingScrubRef = useRef<{ pct: number; target: number } | null>(null);
+  const zoomRafRef = useRef<number | null>(null);
+  const pendingZoomRef = useRef<{ scale: number; x: number; y: number; gesturing: boolean } | null>(null);
+  const feedRootRef = useRef<HTMLDivElement>(null);
   const [portraitFit, setPortraitFit] = useState<"contain" | "cover">(() => {
     try {
       return (localStorage.getItem("guoplay_fit") as "contain" | "cover") || "contain";
@@ -819,7 +836,7 @@ export default function Feed({
         } else if (fs) {
           setPanel("episodes");
         } else {
-          document.getElementById(`ep-btn-${curEp}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+          feedRootRef.current?.querySelector(`[data-ep-btn="${curEp}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
         }
         break;
       default: break;
@@ -847,6 +864,8 @@ export default function Feed({
 
   /* 手势识别：缩放 + 长按 2x + 横向拖动进度 */
   const cancelSingleGesture = () => {
+    if (scrubRafRef.current !== null) { cancelAnimationFrame(scrubRafRef.current); scrubRafRef.current = null; }
+    pendingScrubRef.current = null;
     const g = gesture.current;
     if (g?.timer) window.clearTimeout(g.timer);
     gesture.current = null;
@@ -888,12 +907,18 @@ export default function Feed({
       const dy = rotated ? -rawDx : rawDy;
       const maxX = Math.max(0, (nextScale - 1) * window.innerWidth * 0.55);
       const maxY = Math.max(0, (nextScale - 1) * window.innerHeight * 0.55);
-      setZoom({
+      pendingZoomRef.current = {
         scale: nextScale,
         x: Math.max(-maxX, Math.min(maxX, p.x0 + dx)),
         y: Math.max(-maxY, Math.min(maxY, p.y0 + dy)),
         gesturing: true,
-      });
+      };
+      if (zoomRafRef.current === null) {
+        zoomRafRef.current = requestAnimationFrame(() => {
+          zoomRafRef.current = null;
+          if (pendingZoomRef.current) setZoom(pendingZoomRef.current);
+        });
+      }
     }
   };
 
@@ -907,6 +932,8 @@ export default function Feed({
 
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isDesktop || controlsLocked || !active || !e.isPrimary || pinchRef.current || gesture.current || e.button !== 0) return;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+    if (vw > 0 && (e.clientX <= 18 || e.clientX >= vw - 18)) return;
     const el = e.currentTarget;
     const span = rotated ? (el.clientHeight || window.innerHeight || 1) : (el.clientWidth || 1);
     try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -964,13 +991,21 @@ export default function Feed({
       const spanSec = Math.min(total, 180);
       const target = Math.max(0, Math.min(total - 0.2, g.base + (dx / g.width) * spanSec));
       scrubTarget.current = target;
-      setScrub({ pct: (target / total) * 100, target });
+      pendingScrubRef.current = { pct: (target / total) * 100, target };
+      if (scrubRafRef.current === null) {
+        scrubRafRef.current = requestAnimationFrame(() => {
+          scrubRafRef.current = null;
+          if (pendingScrubRef.current) setScrub(pendingScrubRef.current);
+        });
+      }
     }
   };
 
   const onUp = (e?: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
     if (pinchRef.current) return;
     if (e && !e.isPrimary) return;
+    if (scrubRafRef.current !== null) { cancelAnimationFrame(scrubRafRef.current); scrubRafRef.current = null; }
+    pendingScrubRef.current = null;
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;
@@ -1021,6 +1056,10 @@ export default function Feed({
 
   useEffect(() => () => {
     if (gesture.current?.timer) window.clearTimeout(gesture.current.timer);
+    if (scrubRafRef.current !== null) { cancelAnimationFrame(scrubRafRef.current); scrubRafRef.current = null; }
+    if (zoomRafRef.current !== null) { cancelAnimationFrame(zoomRafRef.current); zoomRafRef.current = null; }
+    pendingScrubRef.current = null;
+    pendingZoomRef.current = null;
     gesture.current = null;
   }, [playKey]);
 
@@ -1081,7 +1120,7 @@ export default function Feed({
         {playUrl || (capabilities.backend === "android-media3" && hasVideo) ? (
           <div
             className="absolute inset-0 overflow-hidden"
-            style={{ touchAction: fs || zoom.scale > 1.05 ? "none" : "pan-y" }}
+            style={{ touchAction: "none", overscrollBehavior: "contain" }}
             onTouchStart={onTouchStart}
             onTouchMove={onTouchMove}
             onTouchEnd={onTouchEnd}
@@ -1175,7 +1214,7 @@ export default function Feed({
           />
         )}
 
-        {!isDesktop && !media3Pip && (holdSpeed || speedLock || rate !== 1) && (
+        {!isDesktop && !media3Pip && (holdSpeed || ((speedLock || rate !== 1) && (!fs || hudVisible))) && (
           <button
             type="button"
             onClick={(e) => {
@@ -1217,6 +1256,7 @@ export default function Feed({
             <MobileFeedMiniBar
               duration={duration}
               paused={paused}
+              onInteract={revealHud}
               onTogglePlay={() => videoRef.current?.toggle()}
               onSeek={(target) => {
                 dispatchMachine({ type: "SEEKING", target });
@@ -1278,6 +1318,14 @@ export default function Feed({
               style={{ top: rotated || vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}
               onPointerDown={(e) => { e.stopPropagation(); revealHud(); }}
             >
+              <button
+                type="button"
+                onClick={() => setPanel("sleep")}
+                aria-label="睡眠定时"
+                className={`hg-chip-strong w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center pressable ${sleepTimerMinutes !== null ? "text-amber" : ""}`}
+              >
+                <IClock size={17} />
+              </button>
               <button
                 type="button"
                 onClick={toggleMuteSync}
@@ -1372,6 +1420,12 @@ export default function Feed({
             onTheater={() => setTheater((v) => !v)}
             onFullscreen={toggleFull}
             onNext={handleNextEpisodeOrVideo}
+            sleepTimerMinutes={sleepTimerMinutes}
+            sleepTimerDeadline={sleepTimerDeadline}
+            onSleepTimer={(m) => {
+              setSleepTimer(m);
+              toast(m === null ? "已关闭睡眠定时" : m === -1 ? "已开启：本集播完暂停" : `已设置睡眠定时：${m} 分钟`, "ok");
+            }}
           />
         )}
       </div>
@@ -1389,7 +1443,7 @@ export default function Feed({
   );
 
   return (
-    <div className="hg-player-ui absolute inset-0 overflow-hidden bg-bg flex flex-col">
+    <div ref={feedRootRef} className="hg-player-ui absolute inset-0 overflow-hidden bg-bg flex flex-col">
       {/* 桌面端简洁剧院顶栏 */}
       {isDesktop && !fullscreen && !controlsLocked && !media3Pip && (
         <header className="shrink-0 h-12 px-4 bg-s1 border-b border-line flex items-center gap-3">
@@ -1429,6 +1483,32 @@ export default function Feed({
                 className="px-2.5 h-6 rounded-full hover:bg-s3 text-on disabled:opacity-40 pressable"
               >
                 下一部
+              </button>
+            </div>
+          )}
+          {restPoolAvailable && (
+            <div className="inline-flex items-center h-8 rounded-full bg-s2 border border-line overflow-hidden">
+              <button
+                type="button"
+                disabled={switchingLine}
+                onClick={() => setLinePickerOpen(true)}
+                className="h-full px-2.5 flex items-center gap-1.5 text-[11.5px] font-medium text-on hover:bg-s3 transition-colors disabled:opacity-60"
+                title="选择线路"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  switchingLine ? "bg-amber animate-pulse" : err ? "bg-danger" : waiting && !paused ? "bg-amber" : "bg-mint"
+                }`} />
+                <span className="max-w-[116px] truncate">{switchingLine ? "切线中…" : hostOf(rawLineKey || "") || "线路"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={switchingLine}
+                onClick={handleFailoverLine}
+                aria-label="一键切换备用线路"
+                title="一键切换备用线路"
+                className="h-full px-2 border-l border-line text-mut hover:text-on hover:bg-s3 transition-colors disabled:opacity-60"
+              >
+                <IRefresh size={13} className={switchingLine ? "animate-spin" : ""} />
               </button>
             </div>
           )}
@@ -1563,6 +1643,10 @@ export default function Feed({
             onToggleSkipTail={onToggleSkipTail}
             onFailoverLine={handleFailoverLine}
             onCancelSleepTimer={() => { setSleepTimer(null); toast("已取消睡眠定时", "ok"); }}
+            onSetSleepTimer={(m) => {
+              setSleepTimer(m);
+              toast(m === null ? "已关闭睡眠定时" : m === -1 ? "已开启：本集播完暂停" : `已设置睡眠定时：${m} 分钟`, "ok");
+            }}
             onOpenArticle={() => setPanel("article")}
             onPrevVideo={() => go(-1)}
             onNextVideo={() => go(1)}
@@ -1600,7 +1684,40 @@ export default function Feed({
               <ArticlePanel title={meta.title} html={articleHtml} cover={meta.cover} hot={post?.hot} onClose={() => setPanel(null)} />
             </div>
           </Sheet>
+          <Sheet open={panel === "sleep"} onClose={() => setPanel(null)} rotated={rotated}>
+            <div className="p-4 pb-6">
+              <div className="text-[15px] font-bold text-on mb-3">睡眠定时关闭</div>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  [null, "关闭"],
+                  [15, "15 分钟"],
+                  [30, "30 分钟"],
+                  [45, "45 分钟"],
+                  [60, "60 分钟"],
+                  [-1, "本集播完"],
+                ] as const).map(([val, label]) => (
+                  <button
+                    key={String(val)}
+                    type="button"
+                    onClick={() => {
+                      setSleepTimer(val);
+                      setPanel(null);
+                      toast(val === null ? "已关闭睡眠定时" : val === -1 ? "已开启：本集播完暂停" : `已设置睡眠定时：${label}`, "ok");
+                    }}
+                    className={`h-11 rounded-[12px] text-[13px] font-semibold pressable transition-colors ${
+                      sleepTimerMinutes === val ? "bg-primary text-on-primary" : "bg-s2 text-on hover:bg-s3"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Sheet>
         </>
+      )}
+      {isDesktop && restPoolAvailable && (
+        <LinePicker open={linePickerOpen} onClose={() => setLinePickerOpen(false)} />
       )}
 
       {controlsLocked && !fs && !media3Pip && (

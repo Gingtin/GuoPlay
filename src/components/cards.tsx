@@ -15,7 +15,7 @@ export const WaterfallCard = memo(function WaterfallCard({ v, onOpen }: { v: Vid
         <Img src={v.cover} className="transition-transform duration-500 ease-out group-hover:scale-[1.04]" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 scrim-bottom" />
         <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-medium text-white/95 border border-white/12 tabular-nums"
-          style={{ background: "rgba(18,18,22,0.58)", backdropFilter: "saturate(160%) blur(12px)" }}>
+          style={{ background: "rgba(16,16,20,0.78)" }}>
           {v.is_finished ? "完结" : `更新至${v.episode_count}集`}
         </span>
       </div>
@@ -71,7 +71,7 @@ export const RowCard = memo(function RowCard({ v, onOpen, rank }: { v: VideoCard
         ? "rank-badge-2"
         : rank === 3
           ? "rank-badge-3"
-          : "bg-black/60 backdrop-blur-md text-white/90 border border-white/15";
+          : "bg-black/75 text-white/90 border border-white/15";
 
   return (
     <button onClick={onOpen} className="w-[122px] shrink-0 text-left snap-start pressable group active:scale-[0.98] transition-transform">
@@ -86,7 +86,7 @@ export const RowCard = memo(function RowCard({ v, onOpen, rank }: { v: VideoCard
         )}
 
         <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-medium text-white/95 border border-white/12 tabular-nums"
-          style={{ background: "rgba(18,18,22,0.58)", backdropFilter: "saturate(160%) blur(12px)" }}>
+          style={{ background: "rgba(16,16,20,0.78)" }}>
           {v.is_finished ? "完结" : `${v.episode_count}集`}
         </span>
       </div>
@@ -148,7 +148,7 @@ export const RankRow = memo(function RankRow({ item, onOpen, metricMax }: {
       <div className="relative w-[52px] h-[70px] rounded-lg overflow-hidden bg-s3 shrink-0 border border-line">
         <Img src={item.cover} />
         {item.score > 0 && (
-          <span className="absolute bottom-1 right-1 px-1 rounded bg-black/65 backdrop-blur-xs text-[9px] font-bold text-amber">
+          <span className="absolute bottom-1 right-1 px-1 rounded bg-black/80 text-[9px] font-bold text-amber">
             {item.score.toFixed(1)}
           </span>
         )}

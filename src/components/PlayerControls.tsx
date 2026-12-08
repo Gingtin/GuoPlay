@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fmtTime } from "../api";
 import { usePlaybackProgress } from "../playbackStore";
 import { useSeekInput } from "../useSeekInput";
-import { ICheck, ICompress, IExpand, ILockF, INext, IPauseF, IPip, IPlayF, ITheater, IVol, IVolMute } from "../icons";
+import { ICheck, IClock, ICompress, IExpand, ILockF, INext, IPauseF, IPip, IPlayF, ITheater, IVol, IVolMute } from "../icons";
 
 type Props = {
   paused: boolean;
@@ -30,31 +30,41 @@ type Props = {
   onTheater?: () => void;
   onFullscreen: () => void;
   onNext?: () => void;
+  sleepTimerMinutes?: number | null;
+  sleepTimerDeadline?: number | null;
+  onSleepTimer?: (minutes: number | null) => void;
 };
 
 const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
 
 export default function PlayerControls({
   paused, time, duration, buffered, rate, muted, volume, theater = false, fullscreen = false,
-  visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一个", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, onTheater, onFullscreen, onNext,
+  visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一个", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, onTheater, onFullscreen, onNext, sleepTimerMinutes = null, sleepTimerDeadline = null, onSleepTimer,
 }: Props) {
   const storeProgress = usePlaybackProgress();
   const effectiveTime = time ?? storeProgress.time;
   const effectiveDuration = duration ?? storeProgress.duration;
   const effectiveBuffered = buffered ?? storeProgress.buffered;
 
-  const [speedOpen, setSpeedOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"none" | "speed" | "sleep">("none");
+  const speedOpen = openMenu === "speed";
+  const sleepOpen = openMenu === "sleep";
   const boxRef = useRef<HTMLDivElement>(null);
   const seek = useSeekInput({ time: effectiveTime, duration: effectiveDuration, enabled: seekEnabled, resetKey: seekKey, onInteraction: onSeekInteraction,
     onSeek: (target, input) => onSeek(target, `desktop_${input}`) });
   const pct = effectiveDuration ? Math.min(100, (seek.time / effectiveDuration) * 100) : 0;
+  const sleepLabel = sleepTimerMinutes === -1
+    ? "本集停"
+    : sleepTimerDeadline !== null
+      ? `${Math.max(1, Math.ceil((sleepTimerDeadline - Date.now()) / 60000))}m`
+      : "";
 
   useEffect(() => {
-    if (!speedOpen) return;
-    const outside = (e: PointerEvent) => { if (!boxRef.current?.contains(e.target as Node)) setSpeedOpen(false); };
+    if (openMenu === "none") return;
+    const outside = (e: PointerEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpenMenu("none"); };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [speedOpen]);
+  }, [openMenu]);
 
   return (
     <div ref={boxRef} className={`desktop-controls ${fullscreen ? "is-fullscreen" : ""} ${visible ? "" : "is-hidden"}`}
@@ -80,20 +90,47 @@ export default function PlayerControls({
         <div className="player-control-spacer" />
         <div className="player-speed-slot">
           <button className={`player-control player-speed ${rate !== 1 ? "is-on" : ""}`} aria-label="倍速" aria-expanded={speedOpen}
-            data-tooltip="播放速度" onClick={() => setSpeedOpen((v) => !v)}>
+            data-tooltip="播放速度" onClick={() => setOpenMenu((m) => (m === "speed" ? "none" : "speed"))}>
             {Number.isInteger(rate) ? rate.toFixed(1) : rate}x
           </button>
           {speedOpen && (
             <div className="player-speed-menu" role="menu">
               <span className="player-menu-title">播放速度</span>
               {[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => (
-                <button key={v} role="menuitemradio" aria-checked={rate === v} onClick={() => { onRate(v); setSpeedOpen(false); }}>
+                <button key={v} role="menuitemradio" aria-checked={rate === v} onClick={() => { onRate(v); setOpenMenu("none"); }}>
                   <span>{v === 1 ? "正常" : `${v}x`}</span>{rate === v && <ICheck size={14} />}
                 </button>
               ))}
             </div>
           )}
         </div>
+        {onSleepTimer && (
+          <div className="player-speed-slot">
+            <button className={`player-control gap-1 ${sleepTimerMinutes !== null ? "is-on" : ""}`} aria-label="睡眠定时" aria-expanded={sleepOpen}
+              data-tooltip="睡眠定时" onClick={() => setOpenMenu((m) => (m === "sleep" ? "none" : "sleep"))}>
+              <IClock size={16} strokeWidth={1.7} />
+              {sleepLabel && <span className="text-[11px] font-semibold tabular-nums">{sleepLabel}</span>}
+            </button>
+            {sleepOpen && (
+              <div className="player-speed-menu" role="menu">
+                <span className="player-menu-title">睡眠定时</span>
+                {([
+                  [null, "关闭"],
+                  [15, "15 分钟"],
+                  [30, "30 分钟"],
+                  [45, "45 分钟"],
+                  [60, "60 分钟"],
+                  [-1, "本集播完"],
+                ] as const).map(([val, label]) => (
+                  <button key={String(val)} role="menuitemradio" aria-checked={sleepTimerMinutes === val}
+                    onClick={() => { onSleepTimer(val); setOpenMenu("none"); }}>
+                    <span>{label}</span>{sleepTimerMinutes === val && <ICheck size={14} />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className="player-volume">
           <button className="player-control" aria-label={muted ? "开启声音" : "静音"} data-tooltip="静音 M" onClick={onMute}>
             {muted || volume === 0 ? <IVolMute size={20} strokeWidth={1.6} /> : <IVol size={20} strokeWidth={1.6} />}

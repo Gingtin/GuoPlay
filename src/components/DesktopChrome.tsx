@@ -48,7 +48,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
           <Logo size={24} />
           <span className="tracking-[-0.02em]">Guo<span className="win-wordmark-light">Play</span></span>
         </div>
-        <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
+        <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} title={`${collapsed ? "展开侧栏" : "收起侧栏"} (${platform === "macos" ? "⌘\\" : "Ctrl+\\"})`} onClick={onToggle}>
           <ISidebar size={17} strokeWidth={1.7} />
         </button>
         <div className="win-drag-region" data-tauri-drag-region />
@@ -101,12 +101,13 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主导航">
       <div className="win-sidebar-inner">
         <button className={`win-search-launch ${onTab("search") ? "is-selected" : ""}`}
-          onClick={() => setTab("search")} aria-label="搜索">
+          onClick={() => { setTab("search"); window.dispatchEvent(new CustomEvent("guoplay:focus-search")); }} aria-label="搜索">
           <ISearch size={17} strokeWidth={1.75} />
           <span className="win-nav-copy">搜索片名、标签</span>
-          <kbd className="win-nav-key">/</kbd>
+          <kbd className="win-nav-key">{platform === "macos" ? "⌘K" : "Ctrl K"}</kbd>
         </button>
         <div className="win-nav-items">
+          <div className="win-nav-section">探索</div>
           {items.map(({ key, label, Icon, Filled }) => (
             <button key={key} aria-current={onTab(key) ? "page" : undefined}
               className={`win-nav-item ${onTab(key) ? "is-selected" : ""}`}
@@ -117,6 +118,7 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
           ))}
           <button className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
             aria-current={railPage === "settings" ? "page" : undefined}
+            title={`设置 (${platform === "macos" ? "⌘," : "Ctrl+,"})`}
             onClick={() => { if (railPage !== "settings") push({ kind: "settings" }); }}>
             <span className="win-nav-symbol"><ISettings size={19} strokeWidth={1.75} /></span>
             <span className="win-nav-copy">设置</span>

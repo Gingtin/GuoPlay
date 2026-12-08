@@ -13,7 +13,7 @@ import type { Detail, RankItem, VideoCard } from "../types";
 import { useStore } from "../store";
 import { Masonry, RowCard, SkeletonRowCard, SkeletonWaterfallCard } from "../components/cards";
 import { Img } from "../components/ui";
-import { IChevR, IClose, IFireF, IPlayF, IRefresh, ISearch, IStarsF, Logo } from "../icons";
+import { IChevR, IClose, IFireF, IPlayF, IRefresh, ISearch, ISparkF, IStarsF, Logo } from "../icons";
 
 function rankItemToVideoCard(r: RankItem): VideoCard {
   return {
@@ -348,28 +348,82 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
     });
   };
 
+  const handleQuickShufflePlay = useCallback(async () => {
+    if (allCardIds.length > 0) {
+      const shuffled = [...allCardIds];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      openFeedAt(shuffled, 0, "随心刷");
+      return;
+    }
+    try {
+      const randomPage = Math.floor(Math.random() * 40) + 1;
+      const res = await fetchFeedPage(randomPage, 10, { lineKey });
+      const ids = (res?.items || []).map((x) => x.id);
+      if (ids.length > 0) openFeedAt(ids, 0, "随心刷");
+      else useStore.getState().toast("暂无可播放剧集", "info");
+    } catch {
+      useStore.getState().toast("获取随心刷片单失败，请稍后重试", "info");
+    }
+  }, [allCardIds, lineKey]);
+
   return (
     <div className="absolute inset-0 bg-canvas flex flex-col text-on select-none">
-      {/* 影院顶栏：品牌 + 一体化搜索胶囊 */}
+      {/* 影院顶栏 */}
       <header
         className="shrink-0 z-20 px-4 pb-2.5 apple-glass-chrome border-b border-line"
         style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}
       >
-        <div className="max-w-4xl mx-auto flex items-center gap-3">
-          <div className="flex items-center gap-2 shrink-0">
-            <Logo size={26} />
-            <span className="text-[16px] font-bold tracking-tight text-on">果果</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setTab("search")}
-            aria-label="搜索"
-            className="flex-1 max-w-md ml-auto h-9 px-3.5 rounded-full bg-s1 border border-line hover:border-primary flex items-center gap-2 text-mut hover:text-on transition-colors pressable"
-          >
-            <ISearch size={15} strokeWidth={2} className="shrink-0" />
-            <span className="text-[12.5px] truncate">搜索剧名、题材、标签…</span>
-          </button>
+        <div className="max-w-4xl mx-auto flex items-center gap-2.5">
+          {wide ? (
+            <>
+              <h1 className="text-[20px] font-bold tracking-[-0.025em] text-on">精选大厅</h1>
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { void handleQuickShufflePlay(); }}
+                  className="h-8 px-3.5 rounded-full bg-primary text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 pressable"
+                >
+                  <ISparkF size={13} />
+                  <span>随心刷</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => push({ kind: "ranks" })}
+                  className="h-8 px-3.5 rounded-full bg-s2 hover:bg-s3 text-[12px] font-semibold text-on inline-flex items-center gap-1.5 pressable transition-colors"
+                >
+                  <IFireF size={13} className="text-amber" />
+                  <span>热榜</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 shrink-0">
+                <Logo size={26} />
+                <span className="text-[18px] font-bold tracking-[-0.025em] text-on">果果</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab("search")}
+                aria-label="搜索"
+                className="flex-1 ml-1 h-9 px-3 rounded-[10px] bg-s2 flex items-center gap-2 text-mut hover:text-on transition-colors pressable"
+              >
+                <ISearch size={15} strokeWidth={2} className="shrink-0" />
+                <span className="text-[12.5px] truncate">搜索剧名、标签…</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { void handleQuickShufflePlay(); }}
+                className="h-9 px-3 rounded-full bg-primary text-on-primary text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 pressable"
+              >
+                <ISparkF size={13} />
+                <span>随心刷</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -381,16 +435,14 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
             void handleLoadMoreDiscover();
           }
         }}
-        className="flex-1 scroll-y px-4 pt-3.5 pb-24 max-w-4xl mx-auto w-full"
+        className="flex-1 scroll-y px-4 pt-3.5 max-w-4xl mx-auto w-full"
+        style={{ paddingBottom: "calc(var(--sab, 0px) + 96px)" }}
       >
         {/* 1. 继续观看（影院级语义横幅） */}
         {latestWatch && (activeLastDetail || fallbackCard) && !heroDismissed && (
           <section className="mb-5 a-rise">
             <div className="flex items-center justify-between mb-2 px-0.5">
-              <span className="text-[13px] font-bold text-on flex items-center gap-1.5">
-                <span className="w-1.5 h-3.5 rounded-full bg-primary" />
-                <span>继续观看</span>
-              </span>
+              <span className="text-[15px] font-bold tracking-[-0.015em] text-on">继续观看</span>
               <button
                 type="button"
                 onClick={(e) => {
@@ -430,50 +482,56 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
                   });
                 }
               }}
-              className="relative overflow-hidden rounded-2xl bg-s1 border border-line p-3 hover:border-primary transition-all cursor-pointer group elev-1 active:scale-[0.99]"
+              className="relative overflow-hidden rounded-[20px] bg-s1 apple-card-frame p-4 cursor-pointer group elev-2 active:scale-[0.99] transition-transform"
             >
-              <div
-                className="pointer-events-none absolute inset-0 opacity-60"
-                style={{ background: "radial-gradient(110% 100% at 100% 0%, var(--p-tint) 0%, transparent 60%)" }}
-              />
-              <div className="relative flex items-center gap-3">
-                <div className="relative w-14 aspect-[3/4] rounded-xl overflow-hidden bg-s2 border border-line shrink-0">
+              <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                <div className="absolute -inset-6 opacity-30 blur-2xl scale-110">
                   <Img src={continueCover} eager />
-                  <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                    <span className="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-sm">
-                      <IPlayF size={10} className="ml-0.5" />
+                </div>
+                <div
+                  className="absolute inset-0"
+                  style={{ background: "linear-gradient(90deg, rgba(18,18,22,0.88) 0%, rgba(18,18,22,0.70) 55%, rgba(18,18,22,0.84) 100%)" }}
+                />
+              </div>
+              <div className="relative flex items-center gap-4">
+                <div className="relative w-[72px] aspect-[3/4] rounded-[11px] overflow-hidden bg-s2 apple-card-frame shrink-0 shadow-lg">
+                  <Img src={continueCover} eager />
+                  <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                    <span className="w-8 h-8 rounded-full apple-glass-hud text-white flex items-center justify-center group-hover:scale-110 transition-transform">
+                      <IPlayF size={12} className="ml-0.5" />
                     </span>
                   </div>
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <div className="text-[14.5px] font-bold text-on truncate group-hover:text-primary transition-colors">
+                  <div className="text-[10.5px] font-semibold tracking-[0.04em] uppercase text-white/65">继续观看</div>
+                  <div className="text-[17px] font-bold tracking-[-0.02em] text-white truncate mt-0.5">
                     {continueTitle}
                   </div>
-                  <div className="text-[10.5px] text-mut mt-1.5 flex items-center gap-1 whitespace-nowrap overflow-hidden tabular-nums">
-                    <span className="text-primary font-semibold shrink-0">第 {latestWatch.ep} 集</span>
-                    <span className="text-dim shrink-0">·</span>
+                  <div className="text-[11.5px] text-white/75 mt-1.5 flex items-center gap-1.5 whitespace-nowrap overflow-hidden tabular-nums">
+                    <span className="font-semibold text-white shrink-0">第 {latestWatch.ep} 集</span>
+                    <span className="opacity-45 shrink-0">·</span>
                     <span className="shrink-0">
                       {latestWatch.t > 0 ? fmtTime(latestWatch.t) : "刚开始"}
                       {latestWatch.dur > 0 ? ` / ${fmtTime(latestWatch.dur)}` : ""}
                     </span>
                     {watchedPercent > 0 && (
                       <span className="text-amber font-semibold shrink-0">
-                        <span className="text-dim mr-1">·</span>已看{watchedPercent}%
+                        <span className="opacity-45 mr-1">·</span>已看{watchedPercent}%
                       </span>
                     )}
                   </div>
 
-                  <div className="mt-2.5 w-full h-1 rounded-full bg-s3 overflow-hidden">
+                  <div className="mt-3 w-full h-[3.5px] rounded-full bg-white/18 overflow-hidden">
                     <div
-                      className="h-full bg-primary transition-all rounded-full"
+                      className="h-full bg-white transition-all rounded-full"
                       style={{ width: `${Math.max(watchedPercent || 8, 4)}%` }}
                     />
                   </div>
                 </div>
 
-                <span className="px-3 py-1.5 rounded-full bg-primary text-on-primary text-[12px] font-bold shrink-0 transition-transform group-hover:scale-105">
-                  续播
+                <span className="px-4 h-9 rounded-full bg-white text-[#1D1D1F] text-[12.5px] font-bold inline-flex items-center gap-1 shrink-0 shadow-md transition-transform group-hover:scale-105">
+                  <IPlayF size={10} />续播
                 </span>
               </div>
             </div>
@@ -481,7 +539,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         )}
 
         {/* 2. 分类快捷筛选栏 */}
-        <div className="scroll-x flex items-center gap-2 pb-2 mb-4 snap-x">
+        <div className="scroll-x -mx-4 px-4 scroll-pl-4 flex items-center gap-2 pb-2 mb-4 snap-x">
           {CATEGORY_CHIPS.map((chip) => {
             const isSelected = activeCategory === chip.id;
             return (
@@ -489,10 +547,10 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
                 key={chip.id}
                 type="button"
                 onClick={() => handleSelectCategory(chip)}
-                className={`shrink-0 px-3.5 py-1.5 rounded-full text-[11.5px] font-semibold transition-all active:scale-95 snap-start ${
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-[12px] font-semibold transition-all active:scale-95 snap-start ${
                   isSelected
-                    ? "bg-primary text-on-primary shadow-xs"
-                    : "bg-s2 hover:bg-s3 text-mut hover:text-on border border-line"
+                    ? "bg-on text-canvas shadow-xs"
+                    : "bg-s2 hover:bg-s3 text-mut hover:text-on"
                 }`}
               >
                 {chip.label}
@@ -518,23 +576,26 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
           <>
             {/* 3. 今日热播 */}
             <section className="mb-6">
-              <div className="flex items-center justify-between mb-2.5 px-0.5">
-                <div className="flex items-center gap-1.5">
-                  <IFireF size={15} className="text-amber" />
-                  <span className="text-[15px] font-bold text-on">今日热播</span>
-                </div>
+              <div className="flex items-center justify-between mb-3 px-0.5">
+                <button
+                  type="button"
+                  onClick={() => push({ kind: "ranks" })}
+                  className="flex items-center gap-1 text-[19px] font-bold tracking-[-0.02em] text-on group pressable"
+                >
+                  <span>今日热播</span>
+                  <IChevR size={16} className="text-mut group-hover:text-primary transition-colors" />
+                </button>
 
                 <button
                   type="button"
                   onClick={() => push({ kind: "ranks" })}
-                  className="text-[11.5px] text-mut hover:text-primary transition-colors flex items-center gap-0.5 pressable"
+                  className="text-[12px] font-medium text-mut hover:text-primary transition-colors pressable"
                 >
-                  <span>完整榜单</span>
-                  <IChevR size={12} />
+                  完整榜单
                 </button>
               </div>
 
-              <div className="scroll-x flex gap-3 pb-1 snap-x">
+              <div className="scroll-x -mx-4 px-4 scroll-pl-4 flex gap-3 pb-1 snap-x">
                 {hotVideos.length > 0 ? (
                   hotVideos.map((v, i) => (
                     <RowCard
@@ -562,11 +623,11 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
             </section>
 
             {/* 4. 猜你喜欢 / 分类探索（对齐网格） */}
-            <section>
+            <section className="border-t border-line pt-5">
               <div className="flex items-center justify-between mb-3 px-0.5">
                 <div className="flex items-center gap-1.5">
-                  <IStarsF size={15} className="text-primary" />
-                  <span className="text-[15px] font-bold text-on">
+                  <IStarsF size={16} className="text-primary" />
+                  <span className="text-[19px] font-bold tracking-[-0.02em] text-on">
                     {activeCategory === "all"
                       ? "猜你喜欢"
                       : CATEGORY_CHIPS.find((c) => c.id === activeCategory)?.label || "短剧精选"}

@@ -745,6 +745,7 @@ pub async fn load_playlist_lane(url: &str, prefix: &str) -> Result<Arc<Vec<u8>>,
     if let Some(hit) = cache_get(&PL_CACHE, &cache_key) {
         return Ok(hit);
     }
+    let captured_epoch = crate::api::current_space_epoch();
     let url_owned = url.to_string();
     let prefix_owned = prefix.to_string();
     let flight_key = cache_key.clone();
@@ -762,7 +763,9 @@ pub async fn load_playlist_lane(url: &str, prefix: &str) -> Result<Arc<Vec<u8>>,
             let rewritten = rewrite_playlist(&url_owned, text, &prefix_owned).into_bytes();
             let byte_len = rewritten.len();
             let arc = Arc::new(rewritten);
-            cache_put(&PL_CACHE, cache_key, arc.clone(), byte_len);
+            if crate::api::current_space_epoch() == captured_epoch {
+                cache_put(&PL_CACHE, cache_key, arc.clone(), byte_len);
+            }
             Ok(arc)
         })
         .await
@@ -833,14 +836,17 @@ pub async fn load_segment(url: &str) -> Result<(Option<String>, Arc<Vec<u8>>), S
     if let Some((ctype, hit)) = cache_get(&SEG_CACHE, url) {
         return Ok((Some(ctype), hit));
     }
+    let captured_epoch = crate::api::current_space_epoch();
     let (ctype, bytes) = fetch_bytes(url).await?;
     let mime = infer_segment_mime(url, ctype.as_deref());
     let len = bytes.len();
     let arc = Arc::new(bytes);
-    if len <= 65536 {
-        cache_put(&KEY_CACHE, url.to_string(), (mime.clone(), arc.clone()), len);
-    } else if len <= SEG_CACHE_MAX_BYTES {
-        cache_put(&SEG_CACHE, url.to_string(), (mime.clone(), arc.clone()), len);
+    if crate::api::current_space_epoch() == captured_epoch {
+        if len <= 65536 {
+            cache_put(&KEY_CACHE, url.to_string(), (mime.clone(), arc.clone()), len);
+        } else if len <= SEG_CACHE_MAX_BYTES {
+            cache_put(&SEG_CACHE, url.to_string(), (mime.clone(), arc.clone()), len);
+        }
     }
     Ok((Some(mime), arc))
 }
@@ -950,7 +956,10 @@ fn extract_prewarm_targets(rewritten_playlist: &str) -> (Option<String>, Option<
     (key_url, seg_url)
 }
 
-async fn prewarm_bounded_resource(target: &str, origin: &str) {
+async fn prewarm_bounded_resource(target: &str, origin: &str, captured_epoch: u64) {
+    if crate::api::current_space_epoch() != captured_epoch {
+        return;
+    }
     let Ok(parsed) = crate::network_policy::parse_target(target) else {
         return;
     };
@@ -1009,6 +1018,9 @@ async fn prewarm_bounded_resource(target: &str, origin: &str) {
         buf.extend_from_slice(&chunk);
     }
 
+    if crate::api::current_space_epoch() != captured_epoch {
+        return;
+    }
     if declared_playlist || is_extm3u_prefix(&buf) {
         if let Ok(text) = std::str::from_utf8(&buf) {
             let rewritten = rewrite_playlist(target, text, origin).into_bytes();
@@ -1030,6 +1042,7 @@ async fn prewarm_bounded_resource(target: &str, origin: &str) {
 
 /// 静默预热下一集 m3u8 及首条 Key / 首片分片（严格受限于并发余量 >= 2 与 8s 超时，绝不抢占前景带宽）。
 pub async fn prewarm_playlist_and_head(url: &str, prefix: &str) {
+    let captured_epoch = crate::api::current_space_epoch();
     let Ok(parsed) = crate::network_policy::parse_target(url) else {
         return;
     };
@@ -1044,15 +1057,21 @@ pub async fn prewarm_playlist_and_head(url: &str, prefix: &str) {
         let Ok(rewritten) = load_playlist_lane(url, prefix).await else {
             return;
         };
+        if crate::api::current_space_epoch() != captured_epoch {
+            return;
+        }
         let Ok(text) = std::str::from_utf8(rewritten.as_slice()) else {
             return;
         };
         let (key_url, seg_url) = extract_prewarm_targets(text);
         if let Some(k) = key_url.as_deref() {
-            prewarm_bounded_resource(k, prefix).await;
+            prewarm_bounded_resource(k, prefix, captured_epoch).await;
+        }
+        if crate::api::current_space_epoch() != captured_epoch {
+            return;
         }
         if let Some(s) = seg_url.as_deref() {
-            prewarm_bounded_resource(s, prefix).await;
+            prewarm_bounded_resource(s, prefix, captured_epoch).await;
         }
     })
     .await;
@@ -1350,6 +1369,7 @@ async fn finish_bounded_playlist_http(
     target: &str,
     origin: &str,
     is_head: bool,
+    captured_epoch: u64,
     mut buf: Vec<u8>,
     mut s: impl Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
     flight_guard: &mut Option<FlightCleanupGuard<SegFlightOutcome>>,
@@ -1379,12 +1399,14 @@ async fn finish_bounded_playlist_http(
             let rewritten = rewrite_playlist(target, text, origin).into_bytes();
             let byte_len = rewritten.len();
             let arc = Arc::new(rewritten);
-            cache_put(
-                &PL_CACHE,
-                format!("{origin}|{target}"),
-                arc.clone(),
-                byte_len,
-            );
+            if crate::api::current_space_epoch() == captured_epoch {
+                cache_put(
+                    &PL_CACHE,
+                    format!("{origin}|{target}"),
+                    arc.clone(),
+                    byte_len,
+                );
+            }
             finish_seg_flight(
                 flight_guard,
                 Ok(SegFlightOutcome::Cached {
@@ -1421,6 +1443,7 @@ async fn fetch_seg_http_uncached(
     is_head: bool,
     mut flight_guard: Option<FlightCleanupGuard<SegFlightOutcome>>,
 ) -> http::Response<ProxyBody> {
+    let captured_epoch = crate::api::current_space_epoch();
     let (resp, permit) = match get_media_stream(target, range_header, MediaLane::Stream, true).await
     {
         Ok(pair) => pair,
@@ -1514,6 +1537,7 @@ async fn fetch_seg_http_uncached(
             target,
             origin,
             is_head,
+            captured_epoch,
             Vec::new(),
             resp.bytes_stream(),
             &mut flight_guard,
@@ -1579,6 +1603,7 @@ async fn fetch_seg_http_uncached(
                 target,
                 origin,
                 is_head,
+                captured_epoch,
                 peek_buf,
                 stream::empty(),
                 &mut flight_guard,
@@ -1589,6 +1614,7 @@ async fn fetch_seg_http_uncached(
             target,
             origin,
             is_head,
+            captured_epoch,
             peek_buf,
             raw_stream,
             &mut flight_guard,
@@ -1643,10 +1669,12 @@ async fn fetch_seg_http_uncached(
         }
         let len = peek_buf.len();
         let arc = Arc::new(peek_buf);
-        if len <= 65536 {
-            cache_put(&KEY_CACHE, target.to_string(), (mime.clone(), arc.clone()), len);
-        } else if len <= SEG_CACHE_MAX_BYTES {
-            cache_put(&SEG_CACHE, target.to_string(), (mime.clone(), arc.clone()), len);
+        if crate::api::current_space_epoch() == captured_epoch {
+            if len <= 65536 {
+                cache_put(&KEY_CACHE, target.to_string(), (mime.clone(), arc.clone()), len);
+            } else if len <= SEG_CACHE_MAX_BYTES {
+                cache_put(&SEG_CACHE, target.to_string(), (mime.clone(), arc.clone()), len);
+            }
         }
         finish_seg_flight(
             &mut flight_guard,

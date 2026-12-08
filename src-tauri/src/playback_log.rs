@@ -157,10 +157,11 @@ impl Journal {
                 .open(dir.join("playback.log"))
                 .map_err(|_| "无法创建诊断日志")?;
         }
-        let temp = dir.join("playback-diagnostics.json.tmp");
-        fs::write(&temp, json!({"enabled": on}).to_string())
-            .and_then(|_| fs::rename(&temp, dir.join("playback-diagnostics.json")))
-            .map_err(|_| "无法保存日志开关")?;
+        crate::session::write_file_atomic_secure_existing_dir(
+            &dir.join("playback-diagnostics.json"),
+            json!({"enabled": on}).to_string().as_bytes(),
+        )
+        .map_err(|_| "无法保存日志开关")?;
         self.enabled = on;
         self.error = None;
         if let Err(e) = self.append("diagnostics.toggle", json!({"enabled": on, "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS}), MAX_FILE) { self.error = Some(e); }

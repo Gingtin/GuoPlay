@@ -2,11 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api, APP_VERSION, hostOf, logLine, platform, type CacheStats, type SourceProfileSpace, type UpdateInfo } from "../api";
 import { useStore } from "../store";
-import { Modal, Toggle } from "../components/ui";
+import { Modal, SegmentedControl, Toggle } from "../components/ui";
 import SpaceSwitchModal from "../components/SpaceSwitchModal";
 import LinePicker from "../components/LinePicker";
 import { copyPlaybackLog, initPlaybackLog, setPlaybackLog, usePlaybackLog } from "../playbackDiagnostics";
-import { IBack, IBoltF, IBroom, ICheck, IChevR, IClock, IDownload, IInfo, ILink, ILockF, IMoon, IPlayF, IRefresh, ISettings, IStarF, ISun, IVolMute } from "../icons";
+import { IAmbient, IBack, IBoltF, IBroom, ICheck, IChevR, IClock, ICpu, IDownload, IFileText, IGrid, IInfo, ILink, ILockF, IMoon, IPlayF, IRefresh, IStarF, ISun, IVolMute } from "../icons";
 
 function fmtBytes(bytes: number): string {
   const b = Math.max(0, Number(bytes) || 0);
@@ -15,13 +15,29 @@ function fmtBytes(bytes: number): string {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+function SettingsSection({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
   return (
-    <>
-      <div className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</div>
-      <div className="rounded-(--r-md) bg-s1 border border-line divide-y divide-line overflow-hidden">{children}</div>
-    </>
+    <section className="mt-5 first:mt-3">
+      <div className="text-[11.5px] font-medium text-mut tracking-[0.01em] px-3.5 mb-1.5">{title}</div>
+      <div className="ios-grouped">{children}</div>
+      {footer && <p className="text-[11px] text-dim leading-relaxed px-3.5 mt-1.5">{footer}</p>}
+    </section>
   );
+}
+
+const BADGE_BG = {
+  indigo: "linear-gradient(180deg, #5E5CE6 0%, #4845C7 100%)",
+  pink:   "linear-gradient(180deg, #FF375F 0%, #D92349 100%)",
+  blue:   "linear-gradient(180deg, #0A84FF 0%, #0066D6 100%)",
+  purple: "linear-gradient(180deg, #BF5AF2 0%, #9E3CD1 100%)",
+  amber:  "linear-gradient(180deg, #FF9F0A 0%, #D97E00 100%)",
+  green:  "linear-gradient(180deg, #30D158 0%, #24A845 100%)",
+  teal:   "linear-gradient(180deg, #64D2FF 0%, #32ADE6 100%)",
+  gray:   "linear-gradient(180deg, #636366 0%, #48484A 100%)",
+} as const;
+
+function RowIcon({ tone, children }: { tone: keyof typeof BADGE_BG; children: ReactNode }) {
+  return <span className="ios-badge" style={{ background: BADGE_BG[tone] }}>{children}</span>;
 }
 
 /* 独立设置页：数据源 / 线路 / 空间 / 外观 / 播放 / 本地数据 / 网络诊断 / 关于 */
@@ -259,28 +275,20 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
-      <div className="shrink-0 relative overflow-hidden bg-s1 border-b border-line" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
-        <div className="absolute inset-0 pointer-events-none" style={{ background: "radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)", opacity: 0.28 }} />
-        <div className="relative px-3 pb-4 max-w-2xl mx-auto w-full">
-          <button onClick={onBack} aria-label="返回" className="w-10 h-10 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={20} /></button>
-          <div className="px-2 mt-1 flex items-end justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center"><ISettings size={20} strokeWidth={1.7} /></span>
-                <span className="text-[22px] font-bold tracking-wide text-on">设置</span>
-              </div>
-              <div className="text-[11px] text-mut mt-1">外观 · 播放 · 本地数据 · 诊断</div>
-            </div>
-          </div>
+      <div className="shrink-0 apple-glass-chrome border-b border-line" style={{ paddingTop: "calc(var(--sat, 0px) + 8px)" }}>
+        <div className="px-3 pb-3 max-w-[720px] mx-auto w-full">
+          <button onClick={onBack} aria-label="返回" className="w-9 h-9 -ml-1 rounded-full flex items-center justify-center text-primary hover:bg-s3 pressable"><IBack size={20} /></button>
+          <h1 className="px-2 mt-0.5 text-[28px] font-bold tracking-[-0.025em] text-on leading-tight">设置</h1>
+          <div className="px-2 text-[11px] text-mut mt-0.5">外观与播放 · 空间 · 网络 · 数据 · 诊断</div>
         </div>
       </div>
 
-      <div className="flex-1 scroll-y px-4 pt-1 pb-10">
+      <div className="flex-1 scroll-y px-4 pt-2" style={{ paddingBottom: "calc(var(--sab, 0px) + 40px)" }}>
         <div className={wide ? "max-w-[720px] mx-auto" : "max-w-2xl mx-auto"}>
           {!sourceProfile?.configured && (
             <SettingsSection title="快速开始 · 导入数据源">
               <div className="flex items-center gap-3 px-3.5 py-3.5">
-                <span className="w-8 h-8 rounded-full bg-pc text-on-pc flex items-center justify-center"><ILink size={16} /></span>
+                <RowIcon tone="indigo"><ILink size={15} /></RowIcon>
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] text-on font-semibold">外部数据源配置</div>
                   <div className="text-[11px] text-mut mt-0.5">导入后将自动返回首页片库</div>
@@ -295,31 +303,24 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
             </SettingsSection>
           )}
-          <SettingsSection title="外观">
+          <SettingsSection title="外观与播放">
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">{theme === "light" ? <ISun size={16} /> : <IMoon size={16} />}</span>
-              <div className="flex-1">
-                <div className="text-[12.5px] text-on font-medium">深色外观</div>
-                <div className="text-[10.5px] text-mut">中性石墨深色、极简浅色与纯黑外观</div>
+              <RowIcon tone="indigo">{theme === "light" ? <ISun size={15} /> : <IMoon size={15} />}</RowIcon>
+              <div className="flex-1 min-w-0">
+                <div className="text-[13px] text-on font-medium">外观模式</div>
+                <div className="text-[11px] text-mut">中性石墨深色、极简浅色与纯黑外观</div>
               </div>
-              <div className="flex bg-s2 rounded-xl p-0.5 border border-line shrink-0">
-                {([
-                  ["dark", "深色"],
-                  ["light", "浅色"],
-                  ["amoled", "纯黑"],
-                ] as const).map(([value, label]) => (
-                  <button key={value} type="button" onClick={() => setTheme(value)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${theme === value ? "bg-primary text-on-primary shadow-xs" : "text-mut hover:text-on"}`}>
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                className="w-[158px] shrink-0"
+                ariaLabel="外观模式"
+                value={theme}
+                onChange={setTheme}
+                options={[{ value: "dark", label: "深色" }, { value: "light", label: "浅色" }, { value: "amoled", label: "纯黑" }]}
+              />
             </div>
-          </SettingsSection>
 
-          <SettingsSection title="播放与显示">
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IPlayF size={15} /></span>
+              <RowIcon tone="pink"><IPlayF size={14} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">自动连播下一集</div>
                 <div className="text-[10.5px] text-mut mt-0.5">每集播完后自动切入下一集（当前默认倍速 {playbackRate}x）</div>
@@ -328,7 +329,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             </div>
 
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IVolMute size={16} /></span>
+              <RowIcon tone="blue"><IVolMute size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">启动时静音</div>
                 <div className="text-[10.5px] text-mut">默认开启，每次启动均静音；关闭后记住上次静音状态。下次启动生效。</div>
@@ -337,32 +338,35 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             </div>
 
             {platform === "android" && (
-              <div className="px-3.5 py-3">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[12.5px] font-medium text-on">夜间微光护眼调光</span>
-                  <span className="text-[11px] font-bold text-primary tabular-nums">
-                    {screenDim === 0 ? "原生亮度" : `已压暗 ${Math.round(screenDim * 100)}%`}
-                  </span>
+              <div className="flex items-start gap-3 px-3.5 py-3">
+                <RowIcon tone="amber"><IAmbient size={15} /></RowIcon>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[13px] font-medium text-on">夜间微光护眼调光</span>
+                    <span className="text-[11px] font-semibold text-primary tabular-nums">
+                      {screenDim === 0 ? "原生亮度" : `已压暗 ${Math.round(screenDim * 100)}%`}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-mut mb-2 leading-relaxed">
+                    在系统最低亮度基础上进一步叠加暗光遮罩，暗光环境下观影更柔和。
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="0.65"
+                    step="0.05"
+                    value={screenDim}
+                    onChange={(e) => setScreenDim(parseFloat(e.target.value))}
+                    className="w-full h-1.5 bg-s3 rounded-lg appearance-none cursor-pointer accent-primary"
+                  />
                 </div>
-                <div className="text-[10.5px] text-mut mb-2 leading-relaxed">
-                  在系统最低亮度基础上进一步叠加暗光遮罩，暗光环境下观影更柔和。
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="0.65"
-                  step="0.05"
-                  value={screenDim}
-                  onChange={(e) => setScreenDim(parseFloat(e.target.value))}
-                  className="w-full h-1.5 bg-s3 rounded-lg appearance-none cursor-pointer accent-primary"
-                />
               </div>
             )}
 
             <div className="flex flex-col gap-2 px-3.5 py-3">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IClock size={16} /></span>
+                <div className="flex items-center gap-3">
+                  <RowIcon tone="purple"><IClock size={15} /></RowIcon>
                   <div>
                     <div className="text-[12.5px] text-on font-medium">睡眠定时关闭</div>
                     <div className="text-[10.5px] text-mut mt-0.5">
@@ -417,14 +421,14 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
 
           <SettingsSection title="本地数据">
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-amber"><IStarF size={16} /></span>
+              <RowIcon tone="amber"><IStarF size={14} /></RowIcon>
               <div className="flex-1">
-                <div className="text-[12.5px] text-on font-medium">追剧收藏</div>
-                <div className="text-[10.5px] text-mut tabular-nums">{favs.length} 部收藏 · {history.length} 条观看记录</div>
+                <div className="text-[13px] text-on font-medium">追剧收藏</div>
+                <div className="text-[11px] text-mut tabular-nums">{favs.length} 部收藏 · {history.length} 条观看记录</div>
               </div>
             </div>
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <RowIcon tone="blue"><IDownload size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">数据备份与迁移</div>
                 <div className="text-[10.5px] text-mut mt-0.5">导出收藏、进度与跳过规则为 JSON 离线备份，支持文件导入恢复</div>
@@ -447,7 +451,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               </div>
             </div>
             <button onClick={() => setClearOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IBroom size={16} /></span>
+              <RowIcon tone="teal"><IBroom size={15} /></RowIcon>
               <div className="flex-1">
                 <div className="text-[12.5px] text-on font-medium">清理缓存</div>
                 <div className="text-[10.5px] text-mut">查看封面 / 视频流 / 日志占用并分级清理</div>
@@ -456,9 +460,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             </button>
           </SettingsSection>
 
-          <SettingsSection title="空间与隐私">
+          <SettingsSection title="空间与隐私" footer="切换空间会清空播放信息、内容缓存与媒体缓存。收藏、观看进度、跳过规则和搜索记录不会跨空间显示。">
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILockF size={16} /></span>
+              <RowIcon tone="purple"><ILockF size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">{activeSpace?.name || "默认片库"}</div>
                 <div className="text-[10.5px] text-mut mt-0.5">
@@ -485,8 +489,8 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                     }}
                     className="flex-1 min-w-0 flex items-center gap-3 px-3.5 py-3 text-left pressable hover:bg-s2 disabled:opacity-50"
                   >
-                    <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-mut shrink-0">
-                      {space.locked ? <ILockF size={14} /> : <IChevR size={14} />}
+                    <span className="w-7 h-7 rounded-[7px] bg-s2 border border-line flex items-center justify-center text-mut shrink-0">
+                      {space.locked ? <ILockF size={13} /> : <IGrid size={13} />}
                     </span>
                     <span className="flex-1 min-w-0">
                       <span className="block text-[12.5px] font-semibold text-on truncate">{space.name}</span>
@@ -515,15 +519,12 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             {!sourceProfile?.spaces.length && (
               <div className="px-3.5 py-3 text-[11px] text-mut">导入数据源配置后，可在这里管理默认空间与隐私空间。</div>
             )}
-            <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
-              切换空间会清空播放信息、内容缓存与媒体缓存。收藏、观看进度、跳过规则和搜索记录不会跨空间显示。
-            </div>
           </SettingsSection>
 
           {sourceProfile?.configured && (
-            <SettingsSection title="数据源">
+            <SettingsSection title="数据源" footer="配置仅保存在本机应用数据目录，不会写入公开仓库；导出文件可能包含站点地址或凭据，请勿分享。">
               <div className="flex items-center gap-3 px-3.5 py-3">
-                <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+                <RowIcon tone="indigo"><ILink size={15} /></RowIcon>
                 <div className="flex-1 min-w-0">
                   <div className="text-[12.5px] text-on font-medium">外部数据源配置</div>
                   <div className="text-[10.5px] text-mut mt-0.5 truncate">
@@ -548,15 +549,12 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                   </button>
                 </div>
               </div>
-              <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
-                配置仅保存在本机应用数据目录，不会写入公开仓库；导出文件可能包含站点地址或凭据，请勿分享。
-              </div>
             </SettingsSection>
           )}
 
-          <SettingsSection title="网络">
+          <SettingsSection title="网络与安全">
             <button onClick={() => setLineOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IBoltF size={16} /></span>
+              <RowIcon tone="green"><IBoltF size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">线路</div>
                 <div className="text-[10.5px] text-mut truncate">{lineBase ? hostOf(lineBase) : sourceProfile?.configured ? "尚未设置线路" : "请先导入数据源"}</div>
@@ -564,7 +562,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               <IChevR size={15} className="text-mut" />
             </button>
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILockF size={15} /></span>
+              <RowIcon tone="blue"><ILockF size={14} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">严格安全模式</div>
                 <div className="text-[10.5px] text-mut">
@@ -597,18 +595,18 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 setDiagBusy(false);
               }
             }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <RowIcon tone="teal"><ICpu size={15} /></RowIcon>
               <div className="flex-1">
-                <div className="text-[12.5px] text-on font-medium">网络诊断</div>
+                <div className="text-[13px] text-on font-medium">网络诊断</div>
                 <div className="text-[10.5px] text-mut">{diagBusy ? "正在检测 DNS / 系统代理 / 官网连通性…" : "检测 DNS / 系统代理 / 官网连通性"}</div>
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
           </SettingsSection>
 
-          <SettingsSection title="播放诊断">
+          <SettingsSection title="诊断与关于">
             <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IInfo size={16} /></span>
+              <RowIcon tone="gray"><IFileText size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">播放诊断日志</div>
                 <div className="text-[10.5px] text-mut">记录点击、拖动、切页和缓冲过程；复现问题后可关闭并复制日志</div>
@@ -623,18 +621,16 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               catch (e) { toast((e as Error).message || "复制日志失败", "info"); }
               finally { setCopyingLog(false); }
             }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+              <RowIcon tone="gray"><IFileText size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
-                <div className="text-[12.5px] text-on font-medium">{copyingLog ? "正在复制…" : "复制播放诊断日志"}</div>
+                <div className="text-[13px] text-on font-medium">{copyingLog ? "正在复制…" : "复制播放诊断日志"}</div>
                 <div className="text-[10.5px] text-mut break-all">{playbackLog.path || "日志仅保存在本机"}</div>
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
-          </SettingsSection>
 
-          <SettingsSection title="其他">
             <button onClick={checkUpdate} disabled={checking} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IRefresh size={16} /></span>
+              <RowIcon tone="blue"><IRefresh size={15} /></RowIcon>
               <div className="flex-1">
                 <div className="text-[12.5px] text-on font-medium">检查更新</div>
                 <div className="text-[10.5px] text-mut">{checking ? "检查中…" : `当前 v${APP_VERSION} · 对比 GitHub Release`}</div>
@@ -642,9 +638,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               <IChevR size={15} className="text-mut" />
             </button>
             <button onClick={() => setAbout(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><IInfo size={16} /></span>
+              <RowIcon tone="gray"><IInfo size={15} /></RowIcon>
               <div className="flex-1">
-                <div className="text-[12.5px] font-medium text-on">关于 GuoPlay</div>
+                <div className="text-[13px] font-medium text-on">关于 GuoPlay</div>
                 <div className="text-[10.5px] text-mut">版本 {APP_VERSION} · 仅限非商业使用</div>
               </div>
               <IChevR size={15} className="text-mut" />

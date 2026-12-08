@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { api } from "../api";
+import { api, isMobile } from "../api";
 import { fetchRanks, getActiveLineKey } from "../queries";
 import type { RankItem, VideoCard } from "../types";
 import { useStore } from "../store";
 import { pushBackHandler } from "../back";
 import { Masonry, RankRow, SkeletonWaterfallCard } from "../components/cards";
-import { Empty } from "../components/ui";
+import { Empty, SegmentedControl } from "../components/ui";
 import { IBack, IClose, IFireF, IRefresh, ISearch, ITrophy } from "../icons";
 
 const HOT_TAGS = ["都市", "逆袭", "古风", "系统", "后宫", "校园", "仙侠", "职场", "大男主", "御姐", "脑洞", "奇幻"];
@@ -52,8 +52,19 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   }, [scopeKey]);
 
   useEffect(() => {
-    if (active && !/Android/i.test(navigator.userAgent)) inputRef.current?.focus();
+    if (active && !isMobile) inputRef.current?.focus();
   }, [active]);
+
+  useEffect(() => {
+    const onFocusReq = () => {
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    };
+    window.addEventListener("guoplay:focus-search", onFocusReq);
+    return () => window.removeEventListener("guoplay:focus-search", onFocusReq);
+  }, []);
 
   useEffect(() => {
     if (!active || !submitted) return undefined;
@@ -128,20 +139,23 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">
       {/* 搜索栏 */}
-      <div className="shrink-0 bg-canvas border-b border-line px-4 pb-3" style={{ paddingTop: "calc(var(--sat, 0px) + 12px)" }}>
-        <div className="flex items-center gap-2.5 max-w-4xl mx-auto w-full">
-          <form className="flex-1 flex items-center gap-2.5 h-10 rounded-full bg-s1 border border-line px-3.5 focus-within:border-primary transition-colors"
-            onSubmit={(e) => { e.preventDefault(); submit(q); }}>
-            <ISearch size={16} className="text-mut shrink-0" />
-            <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索短剧、作者、题材…"
-              className="flex-1 min-w-0 bg-transparent text-[13.5px] text-on placeholder-dim outline-none" />
-            {q && <button type="button" onClick={() => { reqSeqRef.current += 1; busy.current = false; setLoading(false); setErr(null); setQ(""); setSubmitted(""); setItems([]); }} aria-label="清空输入" className="w-5 h-5 rounded-full bg-s3 flex items-center justify-center text-mut hover:text-on pressable"><IClose size={11} /></button>}
-          </form>
-          <button onClick={() => push({ kind: "ranks" })} aria-label="排行榜"
-            className="h-10 px-3.5 rounded-full flex items-center gap-1.5 bg-s2 border border-line hover:border-primary text-[12px] font-semibold text-on pressable shrink-0 transition-colors">
-            <ITrophy size={15} className="text-primary" />
-            <span>热榜</span>
-          </button>
+      <div className="shrink-0 apple-glass-chrome border-b border-line px-4 pb-3" style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}>
+        <div className="max-w-4xl mx-auto w-full">
+          <h1 className="text-[28px] font-bold tracking-[-0.025em] text-on leading-tight mb-2.5">搜索</h1>
+          <div className="flex items-center gap-2.5 w-full">
+            <form className="flex-1 flex items-center gap-2.5 h-10 rounded-[11px] bg-s2 px-3 focus-within:ring-2 focus-within:ring-primary/40 transition-shadow"
+              onSubmit={(e) => { e.preventDefault(); submit(q); }}>
+              <ISearch size={16} className="text-mut shrink-0" />
+              <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索短剧、作者、题材…"
+                className="flex-1 min-w-0 bg-transparent text-[13.5px] text-on placeholder-dim outline-none" />
+              {q && <button type="button" onClick={() => { reqSeqRef.current += 1; busy.current = false; setLoading(false); setErr(null); setQ(""); setSubmitted(""); setItems([]); inputRef.current?.focus(); }} aria-label="清空输入" className="w-6 h-6 rounded-full bg-s3 flex items-center justify-center text-mut hover:text-on pressable"><IClose size={11} /></button>}
+            </form>
+            <button onClick={() => push({ kind: "ranks" })} aria-label="排行榜"
+              className="h-10 px-3.5 rounded-[11px] flex items-center gap-1.5 bg-s2 hover:bg-s3 text-[12px] font-semibold text-on pressable shrink-0 transition-colors">
+              <ITrophy size={15} className="text-primary" />
+              <span>热榜</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -287,14 +301,13 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
               <div className="text-[11px] text-mut mt-0.5">{meta.desc} · 每 10 分钟更新</div>
             </div>
           </div>
-          <div className="flex bg-s2 border border-line rounded-full p-1 mt-3">
-            {RANK_TABS.map((t) => (
-              <button key={t.k} onClick={() => setTab(t.k)}
-                className={`flex-1 h-8 rounded-full text-[12px] font-semibold transition-colors ${
-                  tab === t.k ? "bg-primary text-on-primary" : "text-mut hover:text-on"
-                }`}>{t.label}</button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="mt-3"
+            ariaLabel="榜单分类"
+            value={tab}
+            onChange={(v) => setTab(v)}
+            options={RANK_TABS.map((t) => ({ value: t.k, label: t.label }))}
+          />
         </div>
       </div>
 

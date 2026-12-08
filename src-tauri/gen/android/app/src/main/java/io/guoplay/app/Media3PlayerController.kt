@@ -28,6 +28,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -65,6 +67,12 @@ class Media3PlayerController(
   private var inPipMode = false
   private var destroyed = false
   private var attachStateListener: View.OnAttachStateChangeListener? = null
+  private var webViewLayoutListener: View.OnLayoutChangeListener? = null
+  private var audioFocusActive: Boolean? = null
+  private val playerAudioAttrs: AudioAttributes = AudioAttributes.Builder()
+    .setUsage(C.USAGE_MEDIA)
+    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+    .build()
 
   private var lastBoundsLeftDp = 0f
   private var lastBoundsTopDp = 0f
@@ -187,8 +195,19 @@ class Media3PlayerController(
       webView?.removeOnAttachStateChangeListener(prevListener)
     }
     attachStateListener = null
+    webViewLayoutListener?.let { prevLayoutListener ->
+      webView?.removeOnLayoutChangeListener(prevLayoutListener)
+    }
+    webViewLayoutListener = null
     destroyed = false
     webView = target
+    val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+      if (lastBoundsVisible && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
+        applyContainerBounds()
+      }
+    }
+    webViewLayoutListener = layoutListener
+    target.addOnLayoutChangeListener(layoutListener)
     tryAttachContainerToWebViewParent(target)
     if (!isBoundToParent) {
       val listener = object : View.OnAttachStateChangeListener {
@@ -220,7 +239,14 @@ class Media3PlayerController(
 
   fun onHostPause() {
     if (inPipMode || isInPipSystemMode()) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInMultiWindowMode) return
     pauseForBackground()
+  }
+
+  fun onHostConfigurationChanged() {
+    if (player != null) {
+      applyContainerBounds()
+    }
   }
 
   fun onHostStop() {
@@ -262,6 +288,7 @@ class Media3PlayerController(
       p.release()
     }
     player = null
+    audioFocusActive = null
   }
 
   fun destroy() {
@@ -271,6 +298,10 @@ class Media3PlayerController(
       webView?.removeOnAttachStateChangeListener(listener)
     }
     attachStateListener = null
+    webViewLayoutListener?.let { listener ->
+      webView?.removeOnLayoutChangeListener(listener)
+    }
+    webViewLayoutListener = null
     inPipMode = false
     release()
     (container.parent as? ViewGroup)?.removeView(container)
@@ -294,10 +325,15 @@ class Media3PlayerController(
 
   private fun ensurePlayer(): ExoPlayer {
     player?.let { return it }
-    val audioAttrs = AudioAttributes.Builder()
-      .setUsage(C.USAGE_MEDIA)
-      .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-      .build()
+    val renderersFactory = DefaultRenderersFactory(activity)
+      .setEnableDecoderFallback(true)
+    val trackSelector = DefaultTrackSelector(activity).apply {
+      setParameters(
+        buildUponParameters()
+          .setAllowVideoMixedMimeTypeAdaptiveness(true)
+          .setAllowVideoNonSeamlessAdaptiveness(true),
+      )
+    }
     val loadControl = DefaultLoadControl.Builder()
       .setBufferDurationsMs(
         8_000,
@@ -311,9 +347,14 @@ class Media3PlayerController(
       .setReadTimeoutMs(15_000)
       .setAllowCrossProtocolRedirects(false)
     val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
-    val created = ExoPlayer.Builder(activity)
-      .setAudioAttributes(audioAttrs, true)
+    val shouldHandleFocus = !pendingMuted
+    audioFocusActive = shouldHandleFocus
+    val created = ExoPlayer.Builder(activity, renderersFactory)
+      .setTrackSelector(trackSelector)
+      .setAudioAttributes(playerAudioAttrs, shouldHandleFocus)
       .setHandleAudioBecomingNoisy(true)
+      .setWakeMode(C.WAKE_MODE_NETWORK)
+      .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
       .setLoadControl(loadControl)
       .setMediaSourceFactory(mediaSourceFactory)
       .build()
@@ -327,6 +368,11 @@ class Media3PlayerController(
 
   private fun applyAudioParams(p: ExoPlayer) {
     p.volume = if (pendingMuted) 0f else pendingVolume.coerceIn(0f, 1f)
+    val shouldHandleFocus = !pendingMuted
+    if (audioFocusActive != shouldHandleFocus) {
+      audioFocusActive = shouldHandleFocus
+      p.setAudioAttributes(playerAudioAttrs, shouldHandleFocus)
+    }
   }
 
   private fun isAllowedMediaUrl(rawSrc: String): Uri? {
@@ -384,7 +430,7 @@ class Media3PlayerController(
       return
     }
 
-    val density = activity.resources.displayMetrics.density.coerceAtLeast(1f)
+    val density = (target?.resources ?: activity.resources).displayMetrics.density.coerceAtLeast(1f)
     val originLeft = target?.left ?: 0
     val originTop = target?.top ?: 0
     val leftPx = originLeft + (lastBoundsLeftDp * density).roundToInt()

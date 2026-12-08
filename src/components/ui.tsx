@@ -37,9 +37,16 @@ export function Avatar({ hue = 250, icon, name, size = 40, ring = false, classNa
 /* ——— 底部弹层（Portal 到 body，脱离外层裁剪与层叠限制） ——— */
 export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }: { open: boolean; onClose: () => void; children: React.ReactNode; z?: string; rotated?: boolean }) {
   const [render, setRender] = useState(open);
+  const [dragY, setDragY] = useState(0);
+  const dragRef = useRef<{ id: number; startY: number } | null>(null);
   useEffect(() => {
     if (open) setRender(true);
-    else { const t = window.setTimeout(() => setRender(false), 230); return () => window.clearTimeout(t); }
+    else {
+      setDragY(0);
+      dragRef.current = null;
+      const t = window.setTimeout(() => setRender(false), 230);
+      return () => window.clearTimeout(t);
+    }
   }, [open]);
 
   const panelRef = useRef<HTMLDivElement>(null);
@@ -62,9 +69,38 @@ export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }
     <div className={`${rotated ? "sheet-rotated" : "fixed inset-0"} ${z}`}>
       <div className={`absolute inset-0 bg-black/45 backdrop-blur-[4px] ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
       <div ref={panelRef} role="dialog" aria-modal="true" tabIndex={-1}
-        className={`absolute bottom-0 inset-x-0 apple-glass-float border-t border-line overflow-hidden outline-none ${open ? "a-sheet" : "a-sheet-out"}`}
-        style={{ paddingBottom: rotated ? 0 : "var(--sab, 0px)", maxHeight: rotated ? "86dvw" : "88dvh", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
-        <div className="pt-2.5 pb-1.5 flex justify-center"><div className="w-9 h-[4.5px] rounded-full" style={{ background: "var(--p-dim-70)" }} /></div>
+        className={`absolute bottom-0 inset-x-0 mx-auto max-w-[560px] apple-glass-float border-t border-line overflow-hidden outline-none ${open ? "a-sheet" : "a-sheet-out"}`}
+        style={{
+          paddingBottom: rotated ? 0 : "var(--sab, 0px)",
+          maxHeight: rotated ? "86dvw" : "88dvh",
+          borderTopLeftRadius: "var(--r-lg)",
+          borderTopRightRadius: "var(--r-lg)",
+          transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
+          transition: dragRef.current ? "none" : "transform 220ms var(--ease-spring)",
+        }}>
+        <div
+          className="pt-2.5 pb-2 flex justify-center cursor-grab active:cursor-grabbing"
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => {
+            if (rotated || e.button !== 0) return;
+            dragRef.current = { id: e.pointerId, startY: e.clientY };
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+          }}
+          onPointerMove={(e) => {
+            if (dragRef.current?.id !== e.pointerId) return;
+            setDragY(Math.max(0, e.clientY - dragRef.current.startY));
+          }}
+          onPointerUp={(e) => {
+            if (dragRef.current?.id !== e.pointerId) return;
+            const dy = e.clientY - dragRef.current.startY;
+            dragRef.current = null;
+            if (dy > 90) onClose();
+            else setDragY(0);
+          }}
+          onPointerCancel={() => { dragRef.current = null; setDragY(0); }}
+        >
+          <div className="w-9 h-[4.5px] rounded-full" style={{ background: "var(--p-dim-70)" }} />
+        </div>
         {children}
       </div>
     </div>
@@ -111,10 +147,42 @@ export function Modal({ open, onClose, children, width = 340 }: { open: boolean;
 /* ——— 开关 ——— */
 export function Toggle({ on, onChange, label, disabled = false }: { on: boolean; onChange: (b: boolean) => void; label?: string; disabled?: boolean }) {
   return (
-    <button disabled={disabled} onClick={() => onChange(!on)} aria-pressed={on} aria-label={label}
-      className={`relative w-[48px] h-[28px] rounded-full transition-colors duration-250 disabled:opacity-50 disabled:cursor-wait ${on ? "bg-primary" : "bg-s4"}`}>
-      <span className={`absolute top-[2px] left-0 w-[24px] h-[24px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.22),0_0.5px_1px_rgba(0,0,0,0.12)] transition-transform duration-250 ${on ? "translate-x-[22px]" : "translate-x-[2px]"}`} />
+    <button type="button" disabled={disabled} onClick={() => onChange(!on)} aria-pressed={on} aria-label={label}
+      className={`relative w-[46px] h-[28px] rounded-full transition-colors duration-200 disabled:opacity-50 disabled:cursor-wait ${on ? "bg-mint" : "bg-s4"}`}>
+      <span className={`absolute top-[2px] left-0 w-[24px] h-[24px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.26),0_0.5px_1px_rgba(0,0,0,0.14)] transition-transform duration-200 ${on ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
     </button>
+  );
+}
+
+/* ——— Apple 原生抬升滑块分段控件 ——— */
+export function SegmentedControl<T extends string | number>({
+  value,
+  options,
+  onChange,
+  className = "",
+  ariaLabel,
+}: {
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (v: T) => void;
+  className?: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <div role="tablist" aria-label={ariaLabel} className={`apple-seg ${className}`}>
+      {options.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          role="tab"
+          aria-selected={value === opt.value}
+          onClick={() => onChange(opt.value)}
+          className="apple-seg-item pressable"
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
