@@ -47,9 +47,9 @@ export function setBackHandler(h: Handler | null) {
 
 /** 返回 true 表示已被消费（不再退栈） */
 export function runBack(): boolean {
-  for (let i = entries.length - 1; i >= 0; i--) {
+  for (const entry of [...entries].reverse()) {
     try {
-      if (entries[i].handler()) return true;
+      if (entry.handler()) return true;
     } catch {
       /* ignore */
     }

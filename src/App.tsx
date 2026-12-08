@@ -30,28 +30,20 @@ const PageFallback = () => (
 
 /* ============ 底部标签栏（Android / Mobile）—— 简洁影院三栏导航 ============ */
 function TabBar() {
-  const { tab, setTab, theme } = useStoreFields("tab", "setTab", "theme");
+  const { tab, setTab } = useStoreFields("tab", "setTab");
   const items: { k: Tab; label: string; icon: (on: boolean) => React.ReactNode }[] = [
-    { k: "home", label: "首页", icon: (on) => on ? <IHomeF size={21} /> : <IHome size={21} strokeWidth={1.9} /> },
-    { k: "category", label: "分类", icon: (on) => on ? <IGridF size={20} /> : <IGrid size={20} strokeWidth={1.9} /> },
-    { k: "profile", label: "我的", icon: (on) => on ? <IUserF size={21} /> : <IUser size={21} strokeWidth={1.9} /> },
+    { k: "home", label: "首页", icon: (on) => on ? <IHomeF size={22} /> : <IHome size={22} strokeWidth={1.8} /> },
+    { k: "category", label: "分类", icon: (on) => on ? <IGridF size={21} /> : <IGrid size={21} strokeWidth={1.8} /> },
+    { k: "profile", label: "我的", icon: (on) => on ? <IUserF size={22} /> : <IUser size={22} strokeWidth={1.8} /> },
   ];
-
-  const barBackground =
-    theme === "light"
-      ? "rgba(255, 255, 255, 0.92)"
-      : theme === "amoled"
-        ? "rgba(0, 0, 0, 0.92)"
-        : "rgba(24, 24, 31, 0.88)";
 
   return (
     <nav
-      className="hg-tabbar absolute bottom-0 inset-x-0 z-30 select-none backdrop-blur-2xl border-t border-line transition-colors duration-300"
+      className="hg-tabbar apple-glass-chrome absolute bottom-0 inset-x-0 z-30 select-none border-t border-line transition-colors duration-300"
       style={{
-        background: barBackground,
         paddingBottom: "var(--sab, 0px)",
       }}>
-      <div className="w-full max-w-[560px] mx-auto h-[54px] flex items-center px-2">
+      <div className="w-full max-w-[560px] mx-auto h-[52px] flex items-center px-2">
         {items.map(({ k, label, icon }) => {
           const on = tab === k;
           const color = on ? "var(--p-primary)" : "var(--p-mut)";
@@ -61,18 +53,17 @@ function TabBar() {
               onClick={() => setTab(k)}
               className="flex-1 h-full flex flex-col items-center justify-center gap-0.5 pressable relative">
               <span
-                className="px-4 py-1 rounded-full transition-all duration-200 flex items-center justify-center"
+                className="transition-transform duration-200 flex items-center justify-center"
                 style={{
                   color,
-                  background: on ? "var(--p-tint)" : "transparent",
-                  transform: on ? "scale(1.04)" : "scale(1)",
+                  transform: on ? "scale(1.06)" : "scale(1)",
                 }}>
                 {icon(on)}
               </span>
               <span
-                className="text-[10.5px] leading-tight transition-colors duration-200"
+                className="text-[10.5px] leading-tight tracking-[-0.01em] transition-colors duration-200"
                 style={{
-                  fontWeight: on ? 700 : 500,
+                  fontWeight: on ? 600 : 500,
                   color: on ? "var(--p-primary)" : "var(--p-mut)",
                 }}>
                 {label}
@@ -235,7 +226,7 @@ function AppBody() {
         <div className={vis("profile")}><Suspense fallback={<PageFallback />}><Profile wide={wide} /></Suspense></div>
 
         {stack.map((p, i) => (
-          <div key={p.key} className="absolute inset-0 z-30 bg-bg a-page-in" style={{ boxShadow: "-18px 0 40px rgba(0,0,0,.5)" }}>
+          <div key={p.key} className="absolute inset-0 z-30 bg-bg a-page-in" style={{ boxShadow: "var(--p-shadow-lg)" }}>
             <StackPage page={p} onBack={pop} wide={wide} top={i === stack.length - 1} bottomInset={stackInset} />
           </div>
         ))}
@@ -281,7 +272,7 @@ function ShellInner({ collapsed, theater }: { collapsed: boolean; theater: boole
         <div className={vis("category")}><Suspense fallback={<PageFallback />}><Category wide={wide} active={pageActive && tab === "category"} /></Suspense></div>
         <div className={vis("profile")}><Suspense fallback={<PageFallback />}><Profile wide={wide} /></Suspense></div>
         {stack.map((p, i) => (
-          <div key={p.key} className="absolute inset-0 z-30 bg-bg win-page-in" style={{ boxShadow: "-18px 0 40px rgba(0,0,0,.5)" }}>
+          <div key={p.key} className="absolute inset-0 z-30 bg-bg win-page-in" style={{ boxShadow: "var(--p-shadow-lg)" }}>
             <StackPage page={p} onBack={pop} wide={wide} top={i === stack.length - 1} bottomInset={14} />
           </div>
         ))}
@@ -346,7 +337,11 @@ export default function App() {
   }, [platform]);
 
   useEffect(() => {
-    const prevent = (e: Event) => e.preventDefault();
+    const prevent = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      e.preventDefault();
+    };
     document.addEventListener("contextmenu", prevent);
     return () => document.removeEventListener("contextmenu", prevent);
   }, []);
@@ -364,8 +359,7 @@ export default function App() {
       {isMobile ? <MobileShell /> : <DesktopShell />}
       <LoginModal />
       <ToastHost />
-      {/* 登录遮罩键盘处理占位 */}
-      {loginOpen && <div className="hidden" onClick={() => setLoginOpen(false)} />}
+
     </>
   );
 }

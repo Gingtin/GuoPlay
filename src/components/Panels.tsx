@@ -267,16 +267,17 @@ export function CommentsPanel({ videoId, ep, total, kind = "video", onClose }: {
     const t = text.trim();
     if (!t || sendingRef.current) return;
     if (!user) { setLoginOpen(true); return; }
+    const submitSeq = reqSeqRef.current;
     sendingRef.current = true;
     setSending(true);
     try {
       await api.commentSend(videoId, ep, t);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || submitSeq !== reqSeqRef.current) return;
       setText("");
       toast("评论已提交，审核通过后展示", "ok");
       void load(1);
     } catch (e) {
-      if (mountedRef.current) {
+      if (mountedRef.current && submitSeq === reqSeqRef.current) {
         toast((e as Error).message || "评论失败", "info");
       }
     } finally {

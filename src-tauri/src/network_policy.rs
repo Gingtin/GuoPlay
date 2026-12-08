@@ -96,9 +96,13 @@ fn is_self_media_proxy(url: &Url) -> bool {
         return false;
     }
     match url.host() {
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
         Some(Host::Ipv6(ip)) => {
-            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
         }
         Some(Host::Domain(name)) => {
             let h = name.trim_end_matches('.').to_ascii_lowercase();
@@ -283,9 +287,13 @@ pub fn check_addresses(addrs: &[SocketAddr]) -> Result<(), String> {
 
 fn is_loopback_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
         IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
         }
     }
 }

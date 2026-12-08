@@ -120,6 +120,7 @@ export default function Profile({ wide }: { wide: boolean }) {
   const detailMapRef = useRef<Record<number, Detail>>({});
   detailMapRef.current = detailMap;
   const [loading, setLoading] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [actionItem, setActionItem] = useState<Detail | null>(null);
   const [spaceOpen, setSpaceOpen] = useState(false);
@@ -174,7 +175,7 @@ export default function Profile({ wide }: { wide: boolean }) {
     void loadAll();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, lineKey, sourceConfigured]);
+  }, [idsKey, lineKey, sourceConfigured, reloadTick]);
 
   const orderedCards = useMemo(() => {
     return ids.map((id) => detailMap[id]).filter((d): d is Detail => Boolean(d));
@@ -393,6 +394,16 @@ export default function Profile({ wide }: { wide: boolean }) {
                 sub="调整筛选条件或清空关键词试试"
                 action="重置筛选"
                 onAction={() => { setFilter("all"); setKeyword(""); }}
+              />
+            </div>
+          ) : sourceConfigured && ids.length > 0 && orderedCards.length === 0 ? (
+            <div className="-my-5">
+              <Empty
+                icon={tab === "fav" ? <IStar size={24} /> : <IClock size={24} />}
+                title="剧集详情加载失败"
+                sub={`本地已保存 ${ids.length} 条记录，请检查网络或线路后重试`}
+                action="重试"
+                onAction={() => setReloadTick((n) => n + 1)}
               />
             </div>
           ) : (

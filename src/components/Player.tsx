@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { fmtTime, isMobile } from "../api";
+import { useStore } from "../store";
 import { pushBackHandler } from "../back";
 import { getPlaybackCapabilities } from "../player/types";
 import { useSeekInput } from "../useSeekInput";
@@ -41,6 +42,7 @@ export default function Player({
   className = "",
   diagnosticContext = {},
 }: Props) {
+  const globalVolume = useStore((s) => s.volume);
   const surfaceRef = useRef<VideoHandle>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [machine, dispatchMachine] = useReducer(playerStateReducer, INITIAL_MACHINE_STATE);
@@ -105,6 +107,9 @@ export default function Player({
 
   useEffect(() => {
     if (!src) return;
+    touchScrubRef.current = { active: false, target: null };
+    setTouchPreview(null);
+    setScrubbing(false);
     setTime(0);
     setDuration(0);
     dispatchMachine({ type: "LOAD_START" });
@@ -234,7 +239,7 @@ export default function Player({
           autoPlay={!!autoPlay}
           active={active}
           muted={muted}
-          volume={0.7}
+          volume={globalVolume}
           rate={rate}
           loop={loop}
           fit="contain"
@@ -270,8 +275,16 @@ export default function Player({
         />
 
         {errMsg && (
-          <div className="absolute left-2 top-2 z-30 max-w-[80%] rounded bg-black/70 px-2 py-1 text-[10px] leading-tight text-red-300 break-all">
-            {errMsg}
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/72 backdrop-blur-xs p-4 text-center">
+            <div className="text-[12.5px] font-semibold text-white">视频加载失败</div>
+            <div className="text-[10.5px] text-white/65 max-w-[240px] break-all">{errMsg}</div>
+            <button
+              type="button"
+              onClick={() => { dispatchMachine({ type: "RETRY" }); surfaceRef.current?.reload(); }}
+              className="mt-1 px-4 h-8 rounded-full bg-primary text-on-primary text-[12px] font-semibold pressable"
+            >
+              重新加载
+            </button>
           </div>
         )}
 
@@ -281,7 +294,7 @@ export default function Player({
           </div>
         )}
 
-        {!playing && !waiting && (
+        {!playing && !waiting && !errMsg && (
           <button
             onClick={() => {
               revealControls();
@@ -316,6 +329,10 @@ export default function Player({
               value={Math.max(0, Math.min(displayTime, Number.isFinite(duration) && duration > 0 ? duration : 0))}
               className="hg-range w-full"
               style={{ ...seek.inputProps.style, "--fill": `${pct}%` } as React.CSSProperties}
+              onChange={(e) => {
+                if (touchScrubRef.current.active) return;
+                seek.inputProps.onChange(e);
+              }}
               onPointerDown={(e) => {
                 if (e.pointerType === "touch") return;
                 seek.inputProps.onPointerDown(e);

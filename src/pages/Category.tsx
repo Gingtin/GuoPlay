@@ -104,13 +104,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
             <span className="text-[22px] font-bold text-on leading-none">分类</span>
             <span className="text-[11px] text-mut pb-0.5 tabular-nums">{CHANNELS.length + (restPoolAvailable ? 1 : 0)} 个频道</span>
           </div>
-          <button
-            onClick={() => push({ kind: "ranks" })}
-            className="h-8 px-3 rounded-full bg-s2 border border-line hover:border-primary flex items-center gap-1.5 text-[11.5px] font-semibold text-on pressable transition-colors"
-          >
-            <ITrophy size={13} className="text-primary" />
-            <span>热榜</span>
-          </button>
+
         </div>
       </div>
 
@@ -324,7 +318,7 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
           <span className="w-9 h-9 rounded-xl bg-s2 border border-line text-primary flex items-center justify-center shrink-0"><IGrid size={18} strokeWidth={1.9} /></span>
           <div className="flex-1 min-w-0">
             <div className="text-[17px] font-bold text-on leading-tight">{name}</div>
-            <div className="text-[11px] text-mut tabular-nums">共 {items.length} 部 · 已加载 {page}/{Math.max(pages, 1)} 页</div>
+            <div className="text-[11px] text-mut tabular-nums">共 {items.length} 部 · 已加载 {page}/{Math.max(pages, 1)} 页{sort !== "最新" ? ` · 已加载项内按${sort}排序` : ""}</div>
           </div>
         </div>
         <div className="px-4 pb-3 flex gap-2 max-w-4xl mx-auto w-full">

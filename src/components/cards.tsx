@@ -11,16 +11,17 @@ export const WaterfallCard = memo(function WaterfallCard({ v, onOpen }: { v: Vid
       onClick={() => onOpen(v)}
       className="group w-full text-left pressable block active:scale-[0.98] transition-transform"
     >
-      <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s2 border border-line elev-1">
-        <Img src={v.cover} />
+      <div className="relative w-full aspect-[3/4] rounded-[14px] overflow-hidden bg-s2 border border-line apple-card-frame transition-shadow duration-300 group-hover:elev-2">
+        <Img src={v.cover} className="transition-transform duration-500 ease-out group-hover:scale-[1.04]" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 scrim-bottom" />
-        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-semibold text-white/95 border border-white/10 tabular-nums">
+        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-medium text-white/95 border border-white/12 tabular-nums"
+          style={{ background: "rgba(18,18,22,0.58)", backdropFilter: "saturate(160%) blur(12px)" }}>
           {v.is_finished ? "完结" : `更新至${v.episode_count}集`}
         </span>
       </div>
 
       <div className="pt-2 px-0.5">
-        <div className="text-[13px] font-semibold text-on leading-snug clamp-2 group-hover:text-primary transition-colors">
+        <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-on leading-[1.35] clamp-2 group-hover:text-primary transition-colors">
           {v.title}
         </div>
         <div className="flex items-center gap-1.5 mt-1 text-[11px] text-mut">
@@ -74,17 +75,18 @@ export const RowCard = memo(function RowCard({ v, onOpen, rank }: { v: VideoCard
 
   return (
     <button onClick={onOpen} className="w-[122px] shrink-0 text-left snap-start pressable group active:scale-[0.98] transition-transform">
-      <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden bg-s2 border border-line elev-1">
-        <Img src={v.cover} />
+      <div className="relative w-full aspect-[3/4] rounded-[14px] overflow-hidden bg-s2 border border-line apple-card-frame transition-shadow duration-300 group-hover:elev-2">
+        <Img src={v.cover} className="transition-transform duration-500 ease-out group-hover:scale-[1.04]" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 scrim-bottom" />
 
         {rank !== undefined && (
-          <span className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md text-[10px] tabular-nums ${rankClass}`}>
+          <span className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-tight tabular-nums ${rankClass}`}>
             TOP {rank}
           </span>
         )}
 
-        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[9.5px] font-semibold text-white/95 border border-white/10 tabular-nums">
+        <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-medium text-white/95 border border-white/12 tabular-nums"
+          style={{ background: "rgba(18,18,22,0.58)", backdropFilter: "saturate(160%) blur(12px)" }}>
           {v.is_finished ? "完结" : `${v.episode_count}集`}
         </span>
       </div>
@@ -102,11 +104,11 @@ export const RowCard = memo(function RowCard({ v, onOpen, rank }: { v: VideoCard
 /* ——— 骨架卡片 ——— */
 export function SkeletonWaterfallCard() {
   return (
-    <div className="w-full animate-pulse">
-      <div className="w-full aspect-[3/4] rounded-xl bg-s2 border border-line" />
+    <div className="w-full">
+      <div className="w-full aspect-[3/4] rounded-[14px] shimmer border border-line" />
       <div className="pt-2 px-0.5">
-        <div className="w-4/5 h-3.5 bg-s3 rounded-md mb-1.5" />
-        <div className="w-2/5 h-2.5 bg-s3 rounded-md opacity-70" />
+        <div className="w-4/5 h-3.5 shimmer rounded-md mb-1.5" />
+        <div className="w-2/5 h-2.5 shimmer rounded-md opacity-75" />
       </div>
     </div>
   );
@@ -114,10 +116,10 @@ export function SkeletonWaterfallCard() {
 
 export function SkeletonRowCard() {
   return (
-    <div className="w-[122px] shrink-0 text-left snap-start animate-pulse">
-      <div className="w-full aspect-[3/4] rounded-xl bg-s2 border border-line" />
-      <div className="mt-2 w-4/5 h-3 bg-s3 rounded-md" />
-      <div className="mt-1 w-1/2 h-2.5 bg-s3 rounded-md opacity-70" />
+    <div className="w-[122px] shrink-0 text-left snap-start">
+      <div className="w-full aspect-[3/4] rounded-[14px] shimmer border border-line" />
+      <div className="mt-2 w-4/5 h-3 shimmer rounded-md" />
+      <div className="mt-1 w-1/2 h-2.5 shimmer rounded-md opacity-75" />
     </div>
   );
 }
@@ -137,9 +139,7 @@ export const RankRow = memo(function RankRow({ item, onOpen, metricMax }: {
   return (
     <button
       onClick={onOpen}
-      className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left mb-2 pressable a-rise border border-line transition-all ${
-        i < 3 ? "bg-s2" : "bg-s1"
-      }`}
+      className="w-full flex items-center gap-3 p-2.5 rounded-[14px] text-left mb-2 pressable a-rise border border-line bg-s1 hover:bg-s2 apple-card-frame transition-all"
       style={{ animationDelay: `${Math.min(i * 35, 300)}ms` }}
     >
       <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-[13px] shrink-0 tabular-nums ${rankBadgeClass}`}>

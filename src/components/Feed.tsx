@@ -14,7 +14,7 @@ import CinemaDetailShelf, { DesktopCinemaDock } from "./CinemaDetailShelf";
 import { playbackProgressStore } from "../playbackStore";
 import { INITIAL_MACHINE_STATE, playerStateReducer } from "../playerStateMachine";
 import { ArticlePanel, CommentsPanel, EpisodesPanel } from "./Panels";
-import { pushBackHandler } from "../back";
+import { hasOpenOverlay, pushBackHandler } from "../back";
 import { useMediaSession } from "../hooks/useMediaSession";
 import { getPlaybackCapabilities } from "../player/types";
 import { enterMedia3Pip, useMedia3Pip } from "../player/Media3Backend";
@@ -796,7 +796,8 @@ export default function Feed({
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (panel) { if (e.key === "Escape") setPanel(null); return; }
+    if (e.key === "Escape") return;
+    if (panel || hasOpenOverlay() || useStore.getState().loginOpen) return;
     switch (e.key) {
       case " ": e.preventDefault(); videoRef.current?.toggle(); break;
       case "ArrowLeft": e.preventDefault(); videoRef.current?.seek(Math.max(0, timeRef.current - 5), "keyboard_shortcut"); break;
@@ -836,6 +837,7 @@ export default function Feed({
     const handleBack = () => {
       if (panel) { setPanel(null); return true; }
       if (clean) { setClean(false); return true; }
+      if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
       if (fs) { exitFs(); return true; }
       if (mode === "context" && onBack) { onBack(); return true; }
       return false;
@@ -959,7 +961,8 @@ export default function Feed({
     if (g.mode === "scrub") {
       const total = duration || 0;
       if (!total) return;
-      const target = Math.max(0, Math.min(total - 0.2, g.base + (dx / g.width) * total));
+      const spanSec = Math.min(total, 180);
+      const target = Math.max(0, Math.min(total - 0.2, g.base + (dx / g.width) * spanSec));
       scrubTarget.current = target;
       setScrub({ pct: (target / total) * 100, target });
     }
@@ -967,6 +970,7 @@ export default function Feed({
 
   const onUp = (e?: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
     if (pinchRef.current) return;
+    if (e && !e.isPrimary) return;
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;

@@ -261,15 +261,14 @@ async fn run_accept_loop_with_limit(
                             )
                         }
                     });
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(60),
-                        http1::Builder::new()
-                            .timer(TokioTimer::new())
-                            .keep_alive(true)
-                            .header_read_timeout(Duration::from_secs(10))
-                            .serve_connection(io, service),
-                    )
-                    .await;
+                    // 仅限制请求头读取超时（header_read_timeout），不对整条连接施加密闭总时长硬超时，
+                    // 避免长视频 MP4 Range 流式传输或 keep-alive 复用在 60s 整点被强制拦腰截断。
+                    let _ = http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .keep_alive(true)
+                        .header_read_timeout(Duration::from_secs(10))
+                        .serve_connection(io, service)
+                        .await;
                 });
             }
             Err(_) => {

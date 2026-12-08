@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SourceProfileSpace } from "../api";
 import { useStoreFields } from "../store";
 import { Modal } from "./ui";
-import { ICheck, IChevR, ILockF } from "../icons";
+import { IBack, ICheck, IChevR, ILockF } from "../icons";
 
 export default function SpaceSwitchModal({
   open,
@@ -27,6 +27,7 @@ export default function SpaceSwitchModal({
   const wasOpenRef = useRef(false);
   const targetIdRef = useRef<string | undefined>(undefined);
   const intentRef = useRef(intent);
+  const pinInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) {
@@ -63,6 +64,10 @@ export default function SpaceSwitchModal({
       onClose();
     } catch (e) {
       setError((e as Error).message || "切换空间失败");
+      if (space.locked) {
+        setPin("");
+        requestAnimationFrame(() => pinInputRef.current?.focus());
+      }
     } finally {
       setBusy(false);
     }
@@ -125,6 +130,12 @@ export default function SpaceSwitchModal({
     await switchTo(target, pin);
   };
 
+  useEffect(() => {
+    if (!open || !target) return undefined;
+    const raf = requestAnimationFrame(() => pinInputRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [open, target, mode]);
+
   const handleClose = () => {
     if (!busy) onClose();
   };
@@ -139,7 +150,7 @@ export default function SpaceSwitchModal({
         <div className="flex items-center gap-2.5">
           {target && !targetId && (
             <button type="button" disabled={busy} onClick={() => { setTarget(null); setMode("switch"); setPin(""); setConfirmPin(""); setError(""); }}
-              className="w-8 h-8 rounded-full bg-s2 border border-line text-mut hover:text-on hover:border-primary pressable transition-colors disabled:opacity-50" aria-label="返回空间列表">←</button>
+              className="w-7 h-7 rounded-full bg-s2 hover:bg-s3 text-mut hover:text-on flex items-center justify-center pressable transition-colors disabled:opacity-50" aria-label="返回空间列表"><IBack size={15} /></button>
           )}
           <div className="text-[16px] font-bold text-on leading-tight">{title}</div>
         </div>
@@ -167,7 +178,9 @@ export default function SpaceSwitchModal({
                 : "该空间已启用密码锁，请输入 PIN。收藏、进度、历史和搜索记录按空间独立保存。"}
             </div>
             <input
+              ref={pinInputRef}
               type="password"
+              enterKeyHint={mode === "setpin" ? "next" : "done"}
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void submitPin(); }}
@@ -210,7 +223,7 @@ export default function SpaceSwitchModal({
                   <span className="flex-1 min-w-0">
                     <span className="block text-[13px] font-semibold text-on truncate">{space.name}</span>
                     <span className="block text-[11px] text-mut mt-0.5">
-                      {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.uiMode === "feed" ? "刷剧" : "选剧"}
+                      {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.uiMode === "feed" ? "刷剧" : "选剧"} · {space.locked ? (space.pinSet ? "已设 PIN" : "待设 PIN") : "免密"}
                     </span>
                   </span>
                   {active ? <ICheck size={16} className="text-primary shrink-0" /> : <IChevR size={15} className="text-mut shrink-0" />}

@@ -623,19 +623,27 @@ class Media3PlayerController(
         return enterPipOnUi()
       }
       val result = AtomicBoolean(false)
+      val cancelled = AtomicBoolean(false)
       val latch = CountDownLatch(1)
       val posted = mainHandler.post {
         try {
-          result.set(enterPipOnUi())
+          if (!cancelled.get()) {
+            result.set(enterPipOnUi())
+          }
         } finally {
           latch.countDown()
         }
       }
       if (!posted) return false
       return try {
-        latch.await(PIP_ENTER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        val completed = latch.await(PIP_ENTER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        if (!completed) {
+          cancelled.set(true)
+          return false
+        }
         result.get()
       } catch (_: InterruptedException) {
+        cancelled.set(true)
         Thread.currentThread().interrupt()
         false
       }
@@ -651,7 +659,7 @@ class Media3PlayerController(
 
   private companion object {
     const val TIME_POLL_INTERVAL_MS = 250L
-    const val PIP_ENTER_TIMEOUT_MS = 150L
+    const val PIP_ENTER_TIMEOUT_MS = 400L
     const val MIN_PIP_RATIO = 0.42f
     const val MAX_PIP_RATIO = 2.38f
   }

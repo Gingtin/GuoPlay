@@ -286,7 +286,8 @@ jobs:
     name: iOS (unsigned IPA)
     needs: [verify]
     uses: ./.github/workflows/build-ios.yml
-    secrets: inherit
+    secrets:
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
 
   # ================= Linux：deb + AppImage =================
   linux:

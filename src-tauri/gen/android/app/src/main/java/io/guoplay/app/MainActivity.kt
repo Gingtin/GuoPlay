@@ -12,8 +12,10 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -31,6 +33,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
+  companion object {
+    @Volatile private var lastRenderCrashMs: Long = 0L
+    @Volatile private var renderCrashCount: Int = 0
+  }
   private var currentWebView: WebView? = null
   private var hasInsets = false
   private var lastTopDp = 0
@@ -334,6 +340,24 @@ class MainActivity : TauriActivity() {
           )
           safeTrimMediaCache()
           runOnUiThread {
+            if (currentWebView === view) {
+              currentWebView = null
+            }
+            try {
+              (view.parent as? ViewGroup)?.removeView(view)
+              view.destroy()
+            } catch (_: Throwable) {
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastRenderCrashMs > 15_000L) {
+              renderCrashCount = 0
+            }
+            lastRenderCrashMs = now
+            renderCrashCount += 1
+            if (renderCrashCount > 2) {
+              Log.e("GuoPlay", "WebView render process crashed repeatedly; stopping auto-recreate")
+              return@runOnUiThread
+            }
             if (!isFinishing && !isDestroyed) {
               recreate()
             }

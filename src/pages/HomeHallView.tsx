@@ -72,6 +72,8 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
   const [discoverVideos, setDiscoverVideos] = useState<VideoCard[]>([]);
   const [discoverPage, setDiscoverPage] = useState(1);
   const [loadingDiscover, setLoadingDiscover] = useState(false);
+  const [discoverHasMore, setDiscoverHasMore] = useState(true);
+  const [discoverMoreErr, setDiscoverMoreErr] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [categoryLoading, setCategoryLoading] = useState(false);
@@ -176,31 +178,36 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
     if (activeCategory === chip.id && chip.id !== "all") return;
     setActiveCategory(chip.id);
     setCategoryLoading(true);
+    setDiscoverHasMore(true);
+    setDiscoverMoreErr(false);
     const reqId = ++categoryReqRef.current;
     try {
       if (chip.id === "all") {
         const randomStart = Math.floor(Math.random() * 25) + 1;
         const res = await fetchFeedPage(randomStart, 12, { lineKey });
-        if (reqId === categoryReqRef.current && res?.items?.length) {
-          setDiscoverVideos(res.items);
+        if (reqId === categoryReqRef.current) {
+          setDiscoverVideos(res?.items || []);
           setDiscoverPage(randomStart);
         }
       } else if (chip.type === "channel") {
         const res = await fetchCategoryPage(chip.id, 1, 12, { lineKey });
-        if (reqId === categoryReqRef.current && res?.items?.length) {
-          setDiscoverVideos(res.items);
+        if (reqId === categoryReqRef.current) {
+          setDiscoverVideos(res?.items || []);
           setDiscoverPage(1);
         }
       } else if (chip.type === "search") {
         const tag = chip.tag || chip.label || "短剧";
         const res = await fetchSearchPage(tag, 1, 12, { lineKey });
-        if (reqId === categoryReqRef.current && res?.items?.length) {
-          setDiscoverVideos(res.items);
+        if (reqId === categoryReqRef.current) {
+          setDiscoverVideos(res?.items || []);
           setDiscoverPage(1);
         }
       }
-    } catch {
-      /* ignore */
+    } catch (e) {
+      if (reqId === categoryReqRef.current) {
+        setDiscoverVideos([]);
+        useStore.getState().toast((e as Error).message || "分类加载失败，请重试", "info");
+      }
     } finally {
       if (reqId === categoryReqRef.current) {
         setCategoryLoading(false);
@@ -262,10 +269,11 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
   }, [activeCategory, categoryLoading, lineKey, refreshing, toast]);
 
   const handleLoadMoreDiscover = useCallback(async () => {
-    if (loadingDiscover || categoryLoading) return;
+    if (loadingDiscover || categoryLoading || !discoverHasMore) return;
     const reqId = categoryReqRef.current;
     const startKey = loadKeyRef.current;
     setLoadingDiscover(true);
+    setDiscoverMoreErr(false);
     try {
       const nextPage = discoverPage + 1;
       const chip = CATEGORY_CHIPS.find((c) => c.id === activeCategory);
@@ -288,15 +296,19 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
           return [...prev, ...list.filter((x) => !seen.has(x.id))];
         });
         setDiscoverPage(nextPage);
+      } else {
+        setDiscoverHasMore(false);
       }
     } catch {
-      /* 静默 */
+      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+        setDiscoverMoreErr(true);
+      }
     } finally {
       if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
         setLoadingDiscover(false);
       }
     }
-  }, [activeCategory, categoryLoading, discoverPage, lineKey, loadingDiscover]);
+  }, [activeCategory, categoryLoading, discoverHasMore, discoverPage, lineKey, loadingDiscover]);
 
   const allCardIds = useMemo(() => {
     return Array.from(new Set([...discoverVideos.map((x) => x.id), ...hotVideos.map((x) => x.id)]));
@@ -340,7 +352,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
     <div className="absolute inset-0 bg-canvas flex flex-col text-on select-none">
       {/* 影院顶栏：品牌 + 一体化搜索胶囊 */}
       <header
-        className="shrink-0 z-20 px-4 pb-2.5 bg-canvas border-b border-line"
+        className="shrink-0 z-20 px-4 pb-2.5 apple-glass-chrome border-b border-line"
         style={{ paddingTop: "calc(var(--sat, 0px) + 10px)" }}
       >
         <div className="max-w-4xl mx-auto flex items-center gap-3">
@@ -609,6 +621,20 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
                 <div className="py-6 flex items-center justify-center">
                   <div className="w-6 h-6 spinner" />
                 </div>
+              )}
+              {!loadingDiscover && discoverMoreErr && discoverVideos.length > 0 && (
+                <div className="py-5 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => { void handleLoadMoreDiscover(); }}
+                    className="px-4 h-8 rounded-full bg-s2 border border-line text-[11.5px] font-semibold text-primary pressable"
+                  >
+                    加载更多失败，点击重试
+                  </button>
+                </div>
+              )}
+              {!loadingDiscover && !discoverMoreErr && !discoverHasMore && discoverVideos.length > 0 && (
+                <div className="py-6 text-center text-[11px] text-dim">— 已经到底啦 —</div>
               )}
             </section>
           </>

@@ -172,7 +172,7 @@ function proxyImages(html: string, strict = strictSecurity): string {
   return doc.body.innerHTML;
 }
 
-const COMPAT_FORBID_TAGS = ["form", "area", "input", "button"];
+const COMPAT_FORBID_TAGS = ["form", "area", "input", "button", "track"];
 const COMPAT_FORBID_ATTR = ["style"];
 
 const STRICT_TAGS = [

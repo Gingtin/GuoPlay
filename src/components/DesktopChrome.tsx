@@ -46,7 +46,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
         onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) appWindow().toggleMaximize().catch(() => {}); }}>
         <div className="win-wordmark" data-tauri-drag-region>
           <Logo size={24} />
-          <span>Guo<span className="win-wordmark-light">Play</span></span>
+          <span className="tracking-[-0.02em]">Guo<span className="win-wordmark-light">Play</span></span>
         </div>
         <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
           <ISidebar size={17} strokeWidth={1.7} />
@@ -54,7 +54,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
         <div className="win-drag-region" data-tauri-drag-region />
         {sourceProfile?.configured && (
           <button
-            className="h-7 px-2.5 mr-1 rounded-full bg-s2 border border-line text-[11px] font-medium text-on hover:border-primary flex items-center gap-1.5 pressable"
+            className="h-7 px-2.5 mr-1 rounded-full bg-s1 border border-line text-[11.5px] font-medium text-on hover:bg-s3 elev-1 flex items-center gap-1.5 pressable"
             aria-label="切换空间"
             onClick={() => setSpaceOpen(true)}
             title="切换空间"
@@ -102,7 +102,7 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
       <div className="win-sidebar-inner">
         <button className={`win-search-launch ${onTab("search") ? "is-selected" : ""}`}
           onClick={() => setTab("search")} aria-label="搜索">
-          <ISearch size={19} strokeWidth={1.7} />
+          <ISearch size={17} strokeWidth={1.75} />
           <span className="win-nav-copy">搜索片名、标签</span>
           <kbd className="win-nav-key">/</kbd>
         </button>
@@ -111,14 +111,14 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
             <button key={key} aria-current={onTab(key) ? "page" : undefined}
               className={`win-nav-item ${onTab(key) ? "is-selected" : ""}`}
               onClick={() => setTab(key)}>
-              <span className="win-nav-symbol">{onTab(key) ? <Filled size={21} /> : <Icon size={21} strokeWidth={1.7} />}</span>
+              <span className="win-nav-symbol">{onTab(key) ? <Filled size={19} /> : <Icon size={19} strokeWidth={1.75} />}</span>
               <span className="win-nav-copy">{label}</span>
             </button>
           ))}
           <button className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
             aria-current={railPage === "settings" ? "page" : undefined}
             onClick={() => { if (railPage !== "settings") push({ kind: "settings" }); }}>
-            <span className="win-nav-symbol"><ISettings size={21} strokeWidth={1.7} /></span>
+            <span className="win-nav-symbol"><ISettings size={19} strokeWidth={1.75} /></span>
             <span className="win-nav-copy">设置</span>
           </button>
         </div>

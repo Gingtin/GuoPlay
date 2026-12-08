@@ -124,11 +124,26 @@ export function usePlaybackActivity(
         latest.current.trace("app.visibility_visible", { pip: inPip });
       }
     };
+    const onLeavePip = () => {
+      const vid = videoRef.current;
+      const hls = hlsRef.current;
+      if (!document.hidden) return;
+      if (vid && !vid.paused) {
+        wanted.current = true;
+        vid.pause();
+      }
+      if (hls?.levels.length) {
+        try { hls.stopLoad(); } catch { /* ignore */ }
+      }
+      latest.current.trace("app.pip_closed_while_hidden");
+    };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    v.addEventListener("leavepictureinpicture", onLeavePip);
 
     return () => {
       mounted.current = false;
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      v.removeEventListener("leavepictureinpicture", onLeavePip);
       v.removeEventListener("play", guard);
       v.removeEventListener("playing", guard);
       v.pause();

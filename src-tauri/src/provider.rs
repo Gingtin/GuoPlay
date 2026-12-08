@@ -167,7 +167,8 @@ impl StandardContentProvider {
         if !(200..300).contains(&status) {
             return Err(format!("HTTP {status}"));
         }
-        let value: Value = response.json().await.map_err(|_| "内容服务返回了无效 JSON".to_string())?;
+        let text = net::read_bounded_text(response, 8 * 1024 * 1024).await?;
+        let value: Value = serde_json::from_str(&text).map_err(|_| "内容服务返回了无效 JSON".to_string())?;
         if value.get("status").and_then(Value::as_i64) == Some(1) {
             Ok(value.get("data").cloned().unwrap_or(Value::Null))
         } else if value.get("status").is_some() {

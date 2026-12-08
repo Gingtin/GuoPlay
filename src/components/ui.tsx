@@ -42,15 +42,29 @@ export function Sheet({ open, onClose, children, z = "z-[70]", rotated = false }
     else { const t = window.setTimeout(() => setRender(false), 230); return () => window.clearTimeout(t); }
   }, [open]);
 
+  const panelRef = useRef<HTMLDivElement>(null);
   useOverlayClose(open, onClose);
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return undefined;
+    const prev = document.activeElement as HTMLElement | null;
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (prev && typeof prev.focus === "function" && prev.isConnected) prev.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   if (!render) return null;
   const node = (
     <div className={`${rotated ? "sheet-rotated" : "fixed inset-0"} ${z}`}>
-      <div className={`absolute inset-0 bg-black/55 ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
-      <div className={`absolute bottom-0 inset-x-0 bg-s1 border-t border-line elev-3 overflow-hidden ${open ? "a-sheet" : "a-sheet-out"}`}
+      <div className={`absolute inset-0 bg-black/45 backdrop-blur-[4px] ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`} onClick={onClose} />
+      <div ref={panelRef} role="dialog" aria-modal="true" tabIndex={-1}
+        className={`absolute bottom-0 inset-x-0 apple-glass-float border-t border-line overflow-hidden outline-none ${open ? "a-sheet" : "a-sheet-out"}`}
         style={{ paddingBottom: rotated ? 0 : "var(--sab, 0px)", maxHeight: rotated ? "86dvw" : "88dvh", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
-        <div className="pt-3 pb-1.5 flex justify-center"><div className="w-9 h-1 rounded-full" style={{ background: "var(--p-dim-70)" }} /></div>
+        <div className="pt-2.5 pb-1.5 flex justify-center"><div className="w-9 h-[4.5px] rounded-full" style={{ background: "var(--p-dim-70)" }} /></div>
         {children}
       </div>
     </div>
@@ -66,13 +80,27 @@ export function Modal({ open, onClose, children, width = 340 }: { open: boolean;
     else { const t = window.setTimeout(() => setRender(false), 200); return () => window.clearTimeout(t); }
   }, [open]);
 
+  const panelRef = useRef<HTMLDivElement>(null);
   useOverlayClose(open, onClose);
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return undefined;
+    const prev = document.activeElement as HTMLElement | null;
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (prev && typeof prev.focus === "function" && prev.isConnected) prev.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   if (!render) return null;
   const node = (
     <div className="fixed inset-0 z-[55] flex items-center justify-center p-6">
-      <div className={`absolute inset-0 bg-black/65 backdrop-blur-sm ${open ? "a-fade" : "opacity-0 transition-opacity"}`} onClick={onClose} />
-      <div className={`relative bg-s1 border border-line rounded-(--r-lg) elev-3 overflow-hidden ${open ? "a-scale-in" : "opacity-0 scale-90 transition-all"}`} style={{ width, maxWidth: "100%" }}>
+      <div className={`absolute inset-0 bg-black/45 backdrop-blur-md ${open ? "a-fade" : "opacity-0 transition-opacity"}`} onClick={onClose} />
+      <div ref={panelRef} role="dialog" aria-modal="true" tabIndex={-1}
+        className={`relative apple-glass-float border border-line rounded-(--r-lg) overflow-hidden outline-none ${open ? "a-scale-in" : "opacity-0 scale-95 transition-all"}`} style={{ width, maxWidth: "100%" }}>
         {children}
       </div>
     </div>
@@ -84,8 +112,8 @@ export function Modal({ open, onClose, children, width = 340 }: { open: boolean;
 export function Toggle({ on, onChange, label, disabled = false }: { on: boolean; onChange: (b: boolean) => void; label?: string; disabled?: boolean }) {
   return (
     <button disabled={disabled} onClick={() => onChange(!on)} aria-pressed={on} aria-label={label}
-      className={`relative w-[46px] h-[26px] rounded-full transition-colors duration-200 disabled:opacity-50 disabled:cursor-wait ${on ? "bg-primary" : "bg-s4"}`}>
-      <span className={`absolute top-[3px] w-5 h-5 rounded-full elev-1 transition-all duration-200 ${on ? "left-[23px] bg-on-primary" : "left-[3px] bg-mut"}`} />
+      className={`relative w-[48px] h-[28px] rounded-full transition-colors duration-250 disabled:opacity-50 disabled:cursor-wait ${on ? "bg-primary" : "bg-s4"}`}>
+      <span className={`absolute top-[2px] left-0 w-[24px] h-[24px] rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.22),0_0.5px_1px_rgba(0,0,0,0.12)] transition-transform duration-250 ${on ? "translate-x-[22px]" : "translate-x-[2px]"}`} />
     </button>
   );
 }
@@ -96,11 +124,11 @@ export function Empty({ icon, title, sub, action, onAction }: {
 }) {
   return (
     <div className="flex flex-col items-center justify-center py-16 px-8 text-center a-rise">
-      <div className="w-14 h-14 rounded-2xl bg-s2 border border-line text-primary flex items-center justify-center mb-4">{icon}</div>
-      <div className="text-[15px] font-bold text-on">{title}</div>
-      {sub && <div className="text-[12px] text-mut mt-1.5 leading-relaxed max-w-xs">{sub}</div>}
+      <div className="w-14 h-14 rounded-[18px] bg-s2 border border-line elev-1 text-primary flex items-center justify-center mb-4">{icon}</div>
+      <div className="text-[15.5px] font-semibold tracking-[-0.015em] text-on">{title}</div>
+      {sub && <div className="text-[12.5px] text-mut mt-1.5 leading-relaxed max-w-xs">{sub}</div>}
       {action && (
-        <button onClick={onAction} className="mt-5 px-6 h-10 rounded-full bg-primary text-on-primary text-[13px] font-bold pressable">{action}</button>
+        <button onClick={onAction} className="mt-5 px-6 h-10 rounded-full bg-primary text-on-primary text-[13px] font-semibold pressable">{action}</button>
       )}
     </div>
   );
@@ -117,8 +145,7 @@ export function ToastHost() {
   return (
     <div className="absolute inset-x-0 z-[80] flex flex-col items-center gap-2 pointer-events-none px-6" style={{ bottom: "calc(var(--sab, 0px) + 96px)" }}>
       {toasts.map((t) => (
-        <div key={t.id} className="a-toast pointer-events-auto flex items-center gap-2.5 max-w-full border border-line backdrop-blur-md rounded-(--r-sm) pl-3.5 pr-4 py-2.5 elev-3"
-          style={{ background: "var(--p-s3-95)" }}>
+        <div key={t.id} className="a-toast pointer-events-auto flex items-center gap-2.5 max-w-full apple-glass-float border border-line rounded-full pl-3.5 pr-4 py-2">
           {t.icon === "ok" && <ICheck size={16} className="text-mint shrink-0" />}
           {t.icon === "heart" && <IHeartF size={16} className="text-primary shrink-0" />}
           {t.icon === "star" && <IStarF size={16} className="text-amber shrink-0" />}
@@ -185,9 +212,9 @@ export function useLongPress(cb: (e: { clientX: number; clientY: number }) => vo
 /* ——— 关闭按钮 ——— */
 export function CloseBtn({ onClick }: { onClick: () => void }) {
   return (
-    <button onClick={onClick} className="w-8 h-8 rounded-full flex items-center justify-center text-mut pressable hover:text-on"
+    <button onClick={onClick} aria-label="关闭" className="w-7 h-7 rounded-full flex items-center justify-center text-mut pressable hover:text-on"
       style={{ background: "var(--p-s3-80)" }}>
-      <IClose size={16} />
+      <IClose size={14} />
     </button>
   );
 }

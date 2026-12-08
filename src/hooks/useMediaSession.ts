@@ -96,9 +96,6 @@ export function useMediaSession(opts: MediaSessionOptions) {
             }
             cleanupSentinelListener?.();
             cleanupSentinelListener = null;
-            if (!disposed && isPlaying && !document.hidden && !getAndroidBridge()) {
-              requestWakeLock();
-            }
           };
           sentinel.addEventListener?.("release", onSentinelRelease);
           cleanupSentinelListener = () => {

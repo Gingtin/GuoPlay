@@ -102,6 +102,11 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
   const pipActive = useMedia3Pip();
   const sessionActive = active || pipActive;
   const reloadingRef = useRef(false);
+  const acceptNativeEventsRef = useRef(false);
+  const sessionActiveRef = useRef(sessionActive);
+  sessionActiveRef.current = sessionActive;
+  const seekSettleTimerRef = useRef<number | null>(null);
+  const isHiddenNonPip = () => typeof document !== "undefined" && document.hidden && !isMedia3PipActive();
   const loadedKeyRef = useRef<string | null>(null);
   const media3TimeRef = useRef(0);
   const media3DurationRef = useRef(0);
@@ -174,7 +179,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     currentTime: () => media3TimeRef.current,
     enterPip: () => enterMedia3Pip(),
     play: () => {
-      if (!activeRef.current || !isMedia3SessionOwner(ownerIdRef.current)) return;
+      if (!sessionActiveRef.current || isHiddenNonPip() || !isMedia3SessionOwner(ownerIdRef.current)) return;
       media3WantedRef.current = true;
       media3PausedRef.current = false;
       getMedia3Bridge()?.play();
@@ -189,7 +194,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       if (!isMedia3SessionOwner(ownerIdRef.current)) return;
       traceRef.current("toggle.request", { backend: "android-media3" });
       if (media3PausedRef.current) {
-        if (!activeRef.current) return;
+        if (!sessionActiveRef.current || isHiddenNonPip()) return;
         media3WantedRef.current = true;
         media3PausedRef.current = false;
         getMedia3Bridge()?.play();
@@ -219,10 +224,22 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       } else {
         media3PendingSeekRef.current = target;
       }
-      if (autoResume && activeRef.current) {
+      if (seekSettleTimerRef.current !== null) {
+        window.clearTimeout(seekSettleTimerRef.current);
+        seekSettleTimerRef.current = null;
+      }
+      if (autoResume && sessionActiveRef.current && !isHiddenNonPip()) {
         media3WantedRef.current = true;
         media3PausedRef.current = false;
         bridge.play();
+      } else if (media3PausedRef.current) {
+        seekSettleTimerRef.current = window.setTimeout(() => {
+          seekSettleTimerRef.current = null;
+          if (media3PendingSeekEventRef.current && media3ReadyRef.current) {
+            media3PendingSeekEventRef.current = false;
+            callbacksRef.current.onSeeked?.(media3PausedRef.current);
+          }
+        }, 450);
       }
     },
     trace: (event: string, data?: Record<string, unknown>) => traceRef.current(event, data),
@@ -289,6 +306,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
 
     const unsub = subscribeMedia3Events((type, payload) => {
       if (!isMedia3SessionOwner(ownerId)) return;
+      if (type !== "pip" && !acceptNativeEventsRef.current) return;
       const cb = callbacksRef.current;
       switch (type) {
         case "ready": {
@@ -382,7 +400,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
             bridge.play();
             break;
           }
-          if (!nearEndFiredRef.current && activeRef.current) {
+          if (!nearEndFiredRef.current && sessionActiveRef.current) {
             nearEndFiredRef.current = true;
             cb.onEnded?.();
           }
@@ -390,7 +408,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
         }
         case "error": {
           const p = payload as { message?: string };
-          if (activeRef.current) cb.onError?.(p.message || "原生视频加载失败");
+          if (sessionActiveRef.current) cb.onError?.(p.message || "原生视频加载失败");
           break;
         }
         default:
@@ -444,12 +462,23 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
   }, [sessionActive, releaseSession]);
 
   useEffect(() => {
-    if (!active || !src) {
+    if (!sessionActive) {
+      acceptNativeEventsRef.current = false;
       if (reloadingRef.current) reloadingRef.current = false;
+      return undefined;
+    }
+    if (!src) {
+      acceptNativeEventsRef.current = false;
+      loadedKeyRef.current = "";
+      reloadingRef.current = false;
+      if (isMedia3SessionOwner(ownerIdRef.current)) {
+        getMedia3Bridge()?.pause();
+      }
       return undefined;
     }
     const url = resolveMedia3Url(src);
     if (!url) {
+      acceptNativeEventsRef.current = false;
       reloadingRef.current = false;
       return undefined;
     }
@@ -489,33 +518,38 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
       media3ResumePosRef.current = 0;
     }
 
+    acceptNativeEventsRef.current = true;
     trace("source.load", { engine: "android-media3", auto_play: shouldAutoPlay, resource: mediaResource(src) });
     bridge.setFit(fitRef.current);
     bridge.load(url, shouldAutoPlay, mutedRef.current, volumeRef.current > 0 ? volumeRef.current : 0.7, rateRef.current);
 
     return () => {
+      if (seekSettleTimerRef.current !== null) {
+        window.clearTimeout(seekSettleTimerRef.current);
+        seekSettleTimerRef.current = null;
+      }
       trace("source.cleanup", { backend: "android-media3" });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, reloadSeq, mediaBase, active]);
+  }, [src, reloadSeq, mediaBase, sessionActive]);
 
   useEffect(() => {
-    if (!active || !isMedia3SessionOwner(ownerIdRef.current)) return;
+    if (!sessionActive || !isMedia3SessionOwner(ownerIdRef.current)) return;
     getMedia3Bridge()?.setFit(fit);
     const raf = window.requestAnimationFrame(() => {
       syncStageElementBounds(ownerIdRef.current, stageBoxRef.current, activeRef.current);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [fit, active]);
+  }, [fit, sessionActive]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { applyMuteState(muted); }, [muted]);
   useEffect(() => {
-    if (active && isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setVolume(volume);
-  }, [volume, active]);
+    if (sessionActive && isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setVolume(volume);
+  }, [volume, sessionActive]);
   useEffect(() => {
-    if (active && isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setRate(rate);
-  }, [rate, active]);
+    if (sessionActive && isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setRate(rate);
+  }, [rate, sessionActive]);
 
   return (
     <div

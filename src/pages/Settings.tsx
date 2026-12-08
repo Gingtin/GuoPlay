@@ -66,6 +66,15 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
   );
 
   const [about, setAbout] = useState(false);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagText, setDiagText] = useState<string | null>(null);
+  const [, setSleepTick] = useState(0);
+
+  useEffect(() => {
+    if (sleepTimerDeadline === null) return undefined;
+    const id = window.setInterval(() => setSleepTick((n) => n + 1), 30000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerDeadline]);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearingScope, setClearingScope] = useState<string | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
@@ -185,6 +194,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
 
   const importSourceProfile = async () => {
     if (!sourceText.trim()) { toast("请先选择或粘贴数据源配置", "info"); return; }
+    const wasUnconfigured = !sourceProfile?.configured;
     setSourceBusy(true);
     try {
       await importProfileAction(sourceText);
@@ -192,6 +202,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
       setSourceText("");
       setSourceFileName("");
       toast("数据源配置已导入", "ok");
+      if (wasUnconfigured) onBack();
     } catch (e) {
       toast((e as Error).message || "导入数据源配置失败", "info");
     } finally {
@@ -266,12 +277,30 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
 
       <div className="flex-1 scroll-y px-4 pt-1 pb-10">
         <div className={wide ? "max-w-[720px] mx-auto" : "max-w-2xl mx-auto"}>
+          {!sourceProfile?.configured && (
+            <SettingsSection title="快速开始 · 导入数据源">
+              <div className="flex items-center gap-3 px-3.5 py-3.5">
+                <span className="w-8 h-8 rounded-full bg-pc text-on-pc flex items-center justify-center"><ILink size={16} /></span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] text-on font-semibold">外部数据源配置</div>
+                  <div className="text-[11px] text-mut mt-0.5">导入后将自动返回首页片库</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setSourceText(""); setSourceFileName(""); setSourceOpen(true); }}
+                  className="px-3.5 h-8 rounded-full bg-primary text-on-primary text-[12px] font-semibold pressable shrink-0"
+                >
+                  导入配置
+                </button>
+              </div>
+            </SettingsSection>
+          )}
           <SettingsSection title="外观">
             <div className="flex items-center gap-3 px-3.5 py-3">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary">{theme === "light" ? <ISun size={16} /> : <IMoon size={16} />}</span>
               <div className="flex-1">
                 <div className="text-[12.5px] text-on font-medium">深色外观</div>
-                <div className="text-[10.5px] text-mut">暗夜影院碳灰深色与珊瑚红高亮</div>
+                <div className="text-[10.5px] text-mut">中性石墨深色、极简浅色与纯黑外观</div>
               </div>
               <div className="flex bg-s2 rounded-xl p-0.5 border border-line shrink-0">
                 {([
@@ -491,39 +520,39 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             </div>
           </SettingsSection>
 
-          <SettingsSection title="数据源">
-            <div className="flex items-center gap-3 px-3.5 py-3">
-              <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
-              <div className="flex-1 min-w-0">
-                <div className="text-[12.5px] text-on font-medium">外部数据源配置</div>
-                <div className="text-[10.5px] text-mut mt-0.5 truncate">
-                  {sourceProfile?.configured
-                    ? `${activeSpace?.name || "默认片库"} · ${activeSpace?.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"}`
-                    : "尚未导入数据源"}
+          {sourceProfile?.configured && (
+            <SettingsSection title="数据源">
+              <div className="flex items-center gap-3 px-3.5 py-3">
+                <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[12.5px] text-on font-medium">外部数据源配置</div>
+                  <div className="text-[10.5px] text-mut mt-0.5 truncate">
+                    {`${activeSpace?.name || "默认片库"} · ${activeSpace?.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"}`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={sourceBusy}
+                    onClick={() => { void exportSourceProfile(); }}
+                    className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-primary text-[11px] font-semibold pressable disabled:opacity-50"
+                  >
+                    导出配置
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setSourceText(""); setSourceFileName(""); setSourceOpen(true); }}
+                    className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-on text-[11px] font-semibold pressable"
+                  >
+                    导入配置
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={sourceBusy}
-                  onClick={() => { void exportSourceProfile(); }}
-                  className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-primary text-[11px] font-semibold pressable disabled:opacity-50"
-                >
-                  导出配置
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setSourceText(""); setSourceFileName(""); setSourceOpen(true); }}
-                  className="px-2.5 py-1 rounded-lg bg-s2 border border-line hover:bg-s3 text-on text-[11px] font-semibold pressable"
-                >
-                  导入配置
-                </button>
+              <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
+                配置仅保存在本机应用数据目录，不会写入公开仓库；导出文件可能包含站点地址或凭据，请勿分享。
               </div>
-            </div>
-            <div className="px-3.5 py-2.5 text-[10.5px] text-mut leading-relaxed">
-              配置仅保存在本机应用数据目录，不会写入公开仓库；导出文件可能包含站点地址或凭据，请勿分享。
-            </div>
-          </SettingsSection>
+            </SettingsSection>
+          )}
 
           <SettingsSection title="网络">
             <button onClick={() => setLineOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
@@ -555,21 +584,23 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 label="严格安全模式"
               />
             </div>
-            <button onClick={async () => {
+            <button disabled={diagBusy} onClick={async () => {
+              if (diagBusy) return;
+              setDiagBusy(true);
               try {
                 const text = JSON.stringify(await api.netDiag(), null, 2);
                 logLine(`[net_diag] ${text}`);
-                if (!navigator.clipboard?.writeText) throw new Error("剪贴板不可用，诊断已写入本地日志");
-                await navigator.clipboard.writeText(text);
-                toast("网络诊断结果已复制", "ok");
+                setDiagText(text);
               } catch (e) {
                 toast((e as Error).message || "诊断失败", "info");
+              } finally {
+                setDiagBusy(false);
               }
-            }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
+            }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable disabled:opacity-60">
               <span className="w-8 h-8 rounded-full bg-s2 border border-line flex items-center justify-center text-primary"><ILink size={16} /></span>
               <div className="flex-1">
                 <div className="text-[12.5px] text-on font-medium">网络诊断</div>
-                <div className="text-[10.5px] text-mut">检测 DNS / 系统代理 / 官网连通性</div>
+                <div className="text-[10.5px] text-mut">{diagBusy ? "正在检测 DNS / 系统代理 / 官网连通性…" : "检测 DNS / 系统代理 / 官网连通性"}</div>
               </div>
               <IChevR size={15} className="text-mut" />
             </button>
@@ -694,6 +725,35 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* 网络诊断可视化弹窗 */}
+      <Modal open={diagText !== null} onClose={() => setDiagText(null)} width={440}>
+        <div className="p-5">
+          <div className="text-[15.5px] font-semibold text-on">网络诊断结果</div>
+          <div className="text-[11px] text-mut mt-1">已同步写入本地运行日志，可一键复制给排查工具或开发者。</div>
+          <pre className="mt-3 max-h-[280px] overflow-auto rounded-xl bg-s2 border border-line p-3 text-[11px] leading-relaxed text-on-85 font-mono select-text whitespace-pre-wrap break-all">
+            {diagText}
+          </pre>
+          <div className="flex gap-2.5 mt-4">
+            <button type="button" onClick={() => setDiagText(null)}
+              className="flex-1 h-9 rounded-(--r-ctl) bg-s2 border border-line text-[12px] font-medium text-on hover:bg-s3 pressable">
+              关闭
+            </button>
+            <button type="button" onClick={async () => {
+              if (!diagText) return;
+              try {
+                if (!navigator.clipboard?.writeText) throw new Error("当前环境剪贴板不可用");
+                await navigator.clipboard.writeText(diagText);
+                toast("诊断结果已复制", "ok");
+              } catch (e) {
+                toast((e as Error).message || "复制失败", "info");
+              }
+            }} className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-semibold text-on-primary pressable">
+              复制 JSON
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* 关于弹窗 */}

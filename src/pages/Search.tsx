@@ -219,8 +219,11 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
               <div className={`grid ${wide ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2"} gap-3`}>
                 {Array.from({ length: wide ? 8 : 6 }).map((_, i) => <SkeletonWaterfallCard key={i} />)}
               </div>
+            ) : err ? (
+              <Empty icon={<ISearch size={26} />} title="搜索失败" sub={err}
+                action="重试" onAction={() => void run(submitted, 1)} />
             ) : (
-              <Empty icon={<ISearch size={26} />} title={err || "没有找到相关内容"} sub="换个关键词试试，比如「都市」「逆袭」"
+              <Empty icon={<ISearch size={26} />} title="没有找到相关内容" sub="换个关键词试试，比如「都市」「逆袭」"
                 action="看看热榜" onAction={() => push({ kind: "ranks" })} />
             )}
           </>

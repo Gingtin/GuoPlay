@@ -135,6 +135,9 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
             </button>
           </div>
         )}
+        {!loading && !err && page >= pages && items.length > 0 && (
+          <div className="py-4 text-center text-[11px] text-dim">— 已经到底啦 —</div>
+        )}
       </div>
     </div>
   );
@@ -238,6 +241,7 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
               ) : (
                 <button
                   type="button"
+                  aria-label={post.video_url ? "播放视频" : "查看大图"}
                   onClick={() => {
                     if (post.video_url) setPlay(true);
                     else if (coverUrl) setLightboxSrc(coverUrl);

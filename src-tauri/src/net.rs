@@ -1369,6 +1369,7 @@ pub async fn edge(
     let allow_failover = can_retry && !is_auth_endpoint;
 
     let request_space = crate::space::active_space_id();
+    let request_epoch = crate::api::current_space_epoch();
     let health_store = line_health::active();
     // 若允许容灾且当前可用池已无健康/半开线，非阻塞后台单飞补拉镜像缓存，不阻塞当前兜底请求
     if allow_failover {
@@ -1428,6 +1429,7 @@ pub async fn edge(
     .await?;
 
     if used_origin != cur
+        && crate::api::current_space_epoch() == request_epoch
         && crate::space::active_space_id() == request_space
         && base() == cur
     {

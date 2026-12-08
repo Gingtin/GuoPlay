@@ -76,6 +76,10 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
   srcRef.current = src;
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
   const traceRef = useRef(trace);
   traceRef.current = trace;
 
@@ -116,6 +120,11 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     const autoResume = typeof sourceOrAutoResume === "boolean" ? sourceOrAutoResume : !v.paused;
 
     requestSeek(target, source);
+    if (!v.seeking && Math.abs(v.currentTime - target) < 0.001) {
+      onSeeked?.(v.paused);
+      if (autoResume && activity.isActive()) activity.play("seek_resume", true);
+      return;
+    }
     onWaiting?.();
     if (hlsRef.current) {
       try {
@@ -128,6 +137,8 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
       trace("seek.assigned", { target, source });
     } catch (e) {
       trace("seek.rejected", { error_name: (e as Error).name });
+      onSeeked?.(v.paused);
+      return;
     }
 
     if (autoResume && activity.isActive()) {
@@ -265,9 +276,9 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     const applySettings = () => {
       const v = videoRef.current;
       if (!v) return;
-      v.volume = volume;
-      v.muted = muted;
-      v.playbackRate = rate;
+      v.volume = volumeRef.current;
+      v.muted = mutedRef.current;
+      v.playbackRate = rateRef.current;
     };
     applySettings();
 

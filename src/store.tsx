@@ -404,7 +404,8 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
         : previous.lineBase;
     setActiveLineKey(nextLineBase);
     const persisted = loadPersist(nextId);
-    const theme = options?.theme ?? readSavedTheme(nextId) ?? space?.theme ?? "dark";
+    const savedTheme = readSavedTheme(nextId);
+    const theme = savedTheme ?? options?.theme ?? space?.theme ?? "dark";
     const homeMode = options?.uiMode ?? space?.uiMode ?? persisted.homeMode ?? "hall";
     const providerType = options?.providerType ?? space?.providerType ?? "";
     if (resetRuntime) {
@@ -413,12 +414,14 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       void clearContentCaches();
       playbackProgressStore.reset();
     }
-    applyTheme(theme);
+    const nextTheme = resetRuntime ? theme : (!savedTheme && space?.theme ? space.theme : previous.theme);
+    const nextHomeMode = resetRuntime ? homeMode : (previous.sourceProfileReady ? previous.homeMode : homeMode);
+    applyTheme(nextTheme);
     set({
       ...(resetRuntime ? persisted : {}),
       ...(resetRuntime ? { muted: resolveInitialMuted(persisted) } : {}),
-      theme: resetRuntime ? theme : previous.theme,
-      homeMode: resetRuntime ? homeMode : previous.homeMode,
+      theme: nextTheme,
+      homeMode: nextHomeMode,
       lineBase: nextLineBase,
       sourceEpoch: nextEpoch,
       sourceProfile: profile,
@@ -453,17 +456,27 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
   },
   importSourceProfile: async (text) => {
     const reqSeq = ++profileRequestSeq;
-    const profile = await api.sourceProfileImport(text);
-    if (reqSeq !== profileRequestSeq) return profile;
-    await applyProfileTransition(get, profile);
-    return profile;
+    inFlightSpaceTransition += 1;
+    try {
+      const profile = await api.sourceProfileImport(text);
+      if (reqSeq !== profileRequestSeq) return profile;
+      await applyProfileTransition(get, profile);
+      return profile;
+    } finally {
+      inFlightSpaceTransition = Math.max(0, inFlightSpaceTransition - 1);
+    }
   },
   switchSpace: async (spaceId, pin) => {
     const reqSeq = ++profileRequestSeq;
-    const profile = await api.spaceSwitch(spaceId, pin);
-    if (reqSeq !== profileRequestSeq) return;
-    const activeSpace = await applyProfileTransition(get, profile);
-    get().toast(`已切换至${activeSpace?.name || "目标空间"}`, "ok");
+    inFlightSpaceTransition += 1;
+    try {
+      const profile = await api.spaceSwitch(spaceId, pin);
+      if (reqSeq !== profileRequestSeq) return;
+      const activeSpace = await applyProfileTransition(get, profile);
+      get().toast(`已切换至${activeSpace?.name || "目标空间"}`, "ok");
+    } finally {
+      inFlightSpaceTransition = Math.max(0, inFlightSpaceTransition - 1);
+    }
   },
   setSpacePin: async (spaceId, pin, currentPin) => {
     const profile = await api.spaceSetPin(spaceId, pin, currentPin);
@@ -859,9 +872,12 @@ export function applyLineChangedEvent(payload: LineChangedEvent | null | undefin
   }
 }
 
+let inFlightSpaceTransition = 0;
+
 export function applySpaceChangedEvent(payload: SpaceChangedEvent | null | undefined): void {
-  if (!payload?.spaceId) return;
+  if (!payload?.spaceId || inFlightSpaceTransition > 0) return;
   const store = useStore.getState();
+  if (store.activeSpaceId === payload.spaceId && store.lineBase === (payload.base || "")) return;
   const current = store.sourceProfile;
   const profile: SourceProfileState = current?.configured
     ? { ...current, activeSpaceId: payload.spaceId }

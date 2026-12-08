@@ -406,7 +406,8 @@ pub async fn check_update() -> Result<Value, String> {
         return Err(format!("GitHub 返回 HTTP {status}"));
     }
 
-    let v: Value = resp.json().await.map_err(|e| crate::net::err_text(&e))?;
+    let text = crate::net::read_bounded_text(resp, 1024 * 1024).await?;
+    let v: Value = serde_json::from_str(&text).map_err(|_| "更新接口返回了无效 JSON".to_string())?;
     let tag = v
         .get("tag_name")
         .and_then(|x| x.as_str())
@@ -635,6 +636,7 @@ pub async fn api_login(
         .ok_or_else(|| "登录返回缺少 token".to_string())?
         .to_string();
     let user = data.get("user").cloned().unwrap_or(Value::Null);
+    let _guard = SPACE_SWITCH_LOCK.lock().await;
     if current_space_epoch() != request_epoch
         || crate::space::active_space_id() != request_space
         || base() != origin
@@ -654,6 +656,7 @@ pub async fn api_register(
 ) -> Result<Value, String> {
     let origin = state.rest_pool_origin()?;
     let request_space = crate::space::active_space_id();
+    let request_epoch = current_space_epoch();
     let mut body = json!({
         "username": username,
         "password": password,
@@ -676,7 +679,11 @@ pub async fn api_register(
         .ok_or_else(|| "注册返回缺少 token".to_string())?
         .to_string();
     let user = data.get("user").cloned().unwrap_or(Value::Null);
-    if crate::space::active_space_id() != request_space || base() != origin {
+    let _guard = SPACE_SWITCH_LOCK.lock().await;
+    if current_space_epoch() != request_epoch
+        || crate::space::active_space_id() != request_space
+        || base() != origin
+    {
         return Err("注册期间空间或线路已变化，请重新登录".into());
     }
     state.session.set(&origin, token, user.clone());
@@ -687,6 +694,7 @@ pub async fn api_register(
 pub async fn api_logout(state: State<'_, Api>) -> Result<Value, String> {
     let origin = state.rest_pool_origin()?;
     let request_space = crate::space::active_space_id();
+    let request_epoch = current_space_epoch();
     let token = state.session.token(&origin);
     let _ = edge(
         &origin,
@@ -696,7 +704,11 @@ pub async fn api_logout(state: State<'_, Api>) -> Result<Value, String> {
         token.as_deref(),
     )
     .await;
-    if crate::space::active_space_id() == request_space && base() == origin {
+    let _guard = SPACE_SWITCH_LOCK.lock().await;
+    if current_space_epoch() == request_epoch
+        && crate::space::active_space_id() == request_space
+        && base() == origin
+    {
         state.session.clear();
     }
     Ok(json!({ "ok": true }))
@@ -706,9 +718,14 @@ pub async fn api_logout(state: State<'_, Api>) -> Result<Value, String> {
 pub async fn api_me(state: State<'_, Api>) -> Result<Value, String> {
     let origin = state.rest_pool_origin()?;
     let request_space = crate::space::active_space_id();
+    let request_epoch = current_space_epoch();
     let token = state.session.token(&origin);
     let me = edge(&origin, "GET", "/api/account/me", None, token.as_deref()).await?;
-    if crate::space::active_space_id() != request_space || base() != origin {
+    let _guard = SPACE_SWITCH_LOCK.lock().await;
+    if current_space_epoch() != request_epoch
+        || crate::space::active_space_id() != request_space
+        || base() != origin
+    {
         return Err("读取账号期间空间或线路已变化".into());
     }
     if let Some(token) = state.session.token(&origin) {
@@ -940,11 +957,15 @@ pub async fn prewarm_episode(state: State<'_, Api>, id: i64, ep: u32) -> Result<
         return Ok(false);
     }
 
+    let captured_epoch = current_space_epoch();
     let proxy_base = crate::media_proxy::info().base;
     tauri::async_runtime::spawn(async move {
         let Ok(mut info) = prov.play(id, ep).await else {
             return;
         };
+        if current_space_epoch() != captured_epoch {
+            return;
+        }
         normalize_play_info(&mut info, id, ep);
         let Some(url) = info
             .get("video_url")
