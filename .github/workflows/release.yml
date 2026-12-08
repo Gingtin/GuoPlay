@@ -275,30 +275,12 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
-  # ================= macOS：Universal + Apple Silicon + Intel =================
-  macos:
-    name: macOS (universal + arm64 + x64)
-    needs: [verify]
-    uses: ./.github/workflows/build-macos.yml
-
-  # ================= iOS：TrollStore / 自签 IPA =================
-  ios:
-    name: iOS (unsigned IPA)
-    needs: [verify]
-    uses: ./.github/workflows/build-ios.yml
-    secrets:
-      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
-
-  # ================= Linux：deb + AppImage =================
-  linux:
-    name: Linux (deb + appimage)
-    needs: [verify]
-    uses: ./.github/workflows/build-linux.yml
+  # ================= 其余平台（macOS / iOS / Linux 独立工作流保留在 .github/workflows/，后续按需恢复） =================
 
   # ================= 发布 =================
   release:
     name: Publish GitHub Release
-    needs: [windows, android, macos, ios, linux]
+    needs: [windows, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -312,18 +294,13 @@ jobs:
       - name: 列出待发布文件
         run: ls -lh artifacts
 
-      - name: 校验全平台产物
+      - name: 校验发布产物
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           windows=(artifacts/*.exe artifacts/*_x64_portable.zip)
           android=(artifacts/*.apk)
-          mac_dmg=(artifacts/*.dmg)
-          mac_app=(artifacts/*.app.tar.gz)
-          linux_deb=(artifacts/*.deb)
-          linux_appimage=(artifacts/*.AppImage)
-          ios=(artifacts/*.ipa)
           check_count() {
             local label="$1" minimum="$2"
             shift 2
@@ -335,11 +312,6 @@ jobs:
           }
           check_count "Windows" 2 "${windows[@]}"
           check_count "Android" 3 "${android[@]}"
-          check_count "macOS DMG" 3 "${mac_dmg[@]}"
-          check_count "macOS app" 3 "${mac_app[@]}"
-          check_count "Linux deb" 1 "${linux_deb[@]}"
-          check_count "Linux AppImage" 1 "${linux_appimage[@]}"
-          check_count "iOS" 1 "${ios[@]}"
 
       - name: 生成校验和清单 (SHA256SUMS.txt)
         shell: bash
@@ -353,13 +325,10 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: GuoPlay ${{ github.ref_name }}
           body: |
-            ## 全平台安装包
+            ## 安装包（Android + Windows）
 
             - **Windows x64**：NSIS 安装包、便携 ZIP。
             - **Android**：arm64-v8a、armeabi-v7a、x86_64 正式签名 APK。
-            - **macOS**：Universal、Apple Silicon、Intel DMG 与 `.app.tar.gz`；未配置开发者证书，首次打开需按说明处理。
-            - **Linux x64**：deb、AppImage。
-            - **iOS arm64**：未签名 IPA，可通过 TrollStore 或个人证书自签安装。
 
             GuoPlay 不内置真实站点配置；首次使用请按 README 导入自己的 `source-profile.json`。
           files: artifacts/*
