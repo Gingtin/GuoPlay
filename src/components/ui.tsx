@@ -24,7 +24,7 @@ export function Avatar({ hue = 250, icon, name, size = 40, ring = false, classNa
   const inner = (
     <div className="w-full h-full rounded-full flex items-center justify-center overflow-hidden font-semibold"
       style={{ background: `hsl(${hue} 22% 30%)`, color: `hsl(${hue} 70% 88%)` }}>
-      {icon ?? <span style={{ fontSize: size * 0.42 }} className="leading-none">{((name || "").replace(/^@/, "").trim()[0] || "H").toUpperCase()}</span>}
+      {icon ?? <span style={{ fontSize: size * 0.42 }} className="leading-none">{((name || "").replace(/^@/, "").trim()[0] || "G").toUpperCase()}</span>}
     </div>
   );
   return (

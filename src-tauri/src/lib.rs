@@ -79,11 +79,13 @@ pub(crate) fn allowed_frontend_origin(origin: &str) -> bool {
         })
 }
 
-fn should_allow_navigation(url: &url::Url, strict: bool) -> bool {
+fn should_allow_navigation(url: &url::Url, _strict: bool) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
     (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
         || (matches!(url.scheme(), "http" | "https")
             && allowed_frontend_origin(&url.origin().ascii_serialization()))
-        || (!strict && matches!(url.scheme(), "http" | "https"))
 }
 
 fn rewrite_csp_token(text: &str, port: Option<u16>) -> String {
@@ -383,12 +385,21 @@ mod tests {
             assert!(!should_allow_navigation(&parsed, true), "must block {denied}");
         }
 
-        // 宽松模式下仅允许 http/https，绝不放行 file/javascript/data
-        let external_https = url::Url::parse("https://example.org/").expect("url");
-        assert!(should_allow_navigation(&external_https, false));
-        let file_url = url::Url::parse("file:///C:/Windows/win.ini").expect("url");
-        assert!(!should_allow_navigation(&file_url, false));
-        let js_url = url::Url::parse("javascript:void(0)").expect("url");
-        assert!(!should_allow_navigation(&js_url, false));
+        // 兼容模式同样禁止主 WebView 跳转到外部、内部协议、代理或带凭据 URL。
+        for denied_relaxed in [
+            "https://example.org/",
+            "http://127.0.0.1:51234/token/hls?u=foo",
+            "http://guoplay.localhost/hls?u=foo",
+            "http://ipc.localhost/",
+            "https://user:pass@tauri.localhost/",
+            "file:///C:/Windows/win.ini",
+            "javascript:void(0)",
+        ] {
+            let parsed = url::Url::parse(denied_relaxed).expect("valid url");
+            assert!(
+                !should_allow_navigation(&parsed, false),
+                "must block {denied_relaxed} in relaxed mode"
+            );
+        }
     }
 }

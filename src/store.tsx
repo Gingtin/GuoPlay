@@ -137,27 +137,62 @@ function normalizeSkipRules(raw: unknown): Record<number, SkipRule> {
   return pruneSkipRules(out, 100);
 }
 
-/** 旧版本 history 是 number[]，读出来时升级成带进度的结构 */
+function normalizeNumArray(raw: unknown, max = 2000): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of raw) {
+    if (typeof item === "number" && Number.isFinite(item) && item > 0 && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+function normalizeStrArray(raw: unknown, max = 80): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const s = item.trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** 旧版本 history 是 number[]，读出来时升级成带进度的结构并按时间去重截断 */
 function normalizeHistory(raw: unknown): WatchProgress[] {
   if (!Array.isArray(raw)) return [];
-  const out: WatchProgress[] = [];
+  const byId = new Map<number, WatchProgress>();
   raw.forEach((item, i) => {
+    let entry: WatchProgress | null = null;
     if (typeof item === "number") {
       if (Number.isFinite(item) && item > 0) {
-        out.push({ id: item, ep: 1, t: 0, dur: 0, at: Date.now() - i });
+        entry = { id: item, ep: 1, t: 0, dur: 0, at: Date.now() - i };
       }
-      return;
+    } else {
+      const h = item as Partial<WatchProgress> | null;
+      if (h && typeof h.id === "number" && Number.isFinite(h.id) && h.id > 0) {
+        const ep = typeof h.ep === "number" && Number.isFinite(h.ep) && h.ep >= 1 ? Math.floor(h.ep) : 1;
+        const t = typeof h.t === "number" && Number.isFinite(h.t) && h.t >= 0 ? h.t : 0;
+        const dur = typeof h.dur === "number" && Number.isFinite(h.dur) && h.dur >= 0 ? h.dur : 0;
+        const at = typeof h.at === "number" && Number.isFinite(h.at) && h.at > 0 ? h.at : Date.now() - i;
+        entry = { id: h.id, ep, t, dur, at };
+      }
     }
-    const h = item as Partial<WatchProgress> | null;
-    if (h && typeof h.id === "number" && Number.isFinite(h.id) && h.id > 0) {
-      const ep = typeof h.ep === "number" && Number.isFinite(h.ep) && h.ep >= 1 ? Math.floor(h.ep) : 1;
-      const t = typeof h.t === "number" && Number.isFinite(h.t) && h.t >= 0 ? h.t : 0;
-      const dur = typeof h.dur === "number" && Number.isFinite(h.dur) && h.dur >= 0 ? h.dur : 0;
-      const at = typeof h.at === "number" && Number.isFinite(h.at) && h.at > 0 ? h.at : Date.now() - i;
-      out.push({ id: h.id, ep, t, dur, at });
-    }
+    if (!entry) return;
+    const prev = byId.get(entry.id);
+    if (!prev || entry.at > prev.at) byId.set(entry.id, entry);
   });
-  return out;
+  return Array.from(byId.values())
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 80);
 }
 
 export function resolveInitialMuted(p: Pick<Persist, "muteOnStartup" | "muted">): boolean {
@@ -170,19 +205,26 @@ export function loadPersist(spaceId = activePersistSpaceId): Persist {
     let raw = localStorage.getItem(key);
     if (!raw && spaceId === "default") raw = localStorage.getItem(LEGACY_LS);
     if (!raw) return { ...DEFAULTS };
-    const p = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Persist>) };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ...DEFAULTS };
+    const p = { ...DEFAULTS, ...(parsed as Partial<Persist>) };
     const muteOnStartup = p.muteOnStartup !== false;
     const autoNext = p.autoNext !== false;
-    const screenDim = typeof p.screenDim === "number" ? Math.max(0, Math.min(0.75, p.screenDim)) : 0;
+    const screenDim = typeof p.screenDim === "number" && Number.isFinite(p.screenDim) ? Math.max(0, Math.min(0.75, p.screenDim)) : 0;
+    const volume = typeof p.volume === "number" && Number.isFinite(p.volume) ? Math.max(0, Math.min(1, p.volume)) : DEFAULTS.volume;
     const homeMode = (p.homeMode === "feed" ? "feed" : "hall") as HomeMode;
     const playbackRate = normalizePlaybackRate(p.playbackRate);
     const skipRules = normalizeSkipRules(p.skipRules);
     const articleFontSize = normalizeArticleFontSize(p.articleFontSize);
     return {
-      ...p,
+      likes: normalizeNumArray(p.likes),
+      favs: normalizeNumArray(p.favs),
+      follows: normalizeNumArray(p.follows),
+      searchHist: normalizeStrArray(p.searchHist),
       muteOnStartup,
       autoNext,
       screenDim,
+      volume,
       muted: p.muted === true,
       history: normalizeHistory(p.history),
       homeMode,
@@ -191,7 +233,7 @@ export function loadPersist(spaceId = activePersistSpaceId): Persist {
       articleFontSize,
     };
   } catch {
-    return DEFAULTS;
+    return { ...DEFAULTS };
   }
 }
 
@@ -212,6 +254,10 @@ function savePersist(p: Partial<Persist>, spaceId = activePersistSpaceId) {
     try {
       localStorage.setItem(key, JSON.stringify(next));
       stored = true;
+      // 成功迁移并写入新键后清理旧版品牌键，避免遗留旧数据。
+      if (spaceId === "default") {
+        try { localStorage.removeItem(LEGACY_LS); } catch { /* ignore */ }
+      }
     } catch {
       /* ignore */
     }
@@ -384,7 +430,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
     const nextId = profile.activeSpaceId || "default";
     const changedSpace = previous.activeSpaceId !== nextId;
     const resetRuntime = changedSpace || !!options?.force;
-    if (changedSpace) persistSnapshot(previous, previous.activeSpaceId);
+    if (changedSpace && previous.sourceProfileReady) persistSnapshot(previous, previous.activeSpaceId);
     activePersistSpaceId = nextId;
     const nextEpoch = (options?.bumpEpoch ?? resetRuntime) ? previous.sourceEpoch + 1 : previous.sourceEpoch;
     setActiveSpaceKey(nextId);
@@ -819,12 +865,15 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
   syncActiveLine: (base: string, opts?: { sessionCleared?: boolean; clearCaches?: boolean }) => {
     const prev = get().lineBase;
     const changed = prev !== base;
+    const nextEpoch = changed ? get().sourceEpoch + 1 : get().sourceEpoch;
+    if (changed) setActiveSourceEpoch(nextEpoch);
     setActiveLineKey(base);
     if (opts?.clearCaches ?? changed) {
       clearLineScopedCaches();
     }
     set((s) => ({
       lineBase: base,
+      sourceEpoch: nextEpoch,
       user: opts?.sessionCleared ? null : s.user,
     }));
   },
@@ -948,13 +997,22 @@ export function AppProvider({ children, gate = false }: { children: React.ReactN
 
     api.boot()
       .then((r) => {
+        if (disposed) return;
         setMediaProxy(r?.media_proxy);
         const store = useStore.getState();
         const bootBase = r.base || "";
-        const syncOpts = { lineBase: bootBase, force: fallbackApplied, bumpEpoch: fallbackApplied };
-        if (r.source_profile) store.applySourceProfile(r.source_profile, syncOpts);
-        else store.applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, syncOpts);
-        if (r.user && (r.user as User).id) store.setUser(r.user as User);
+        const userMovedAway = fallbackApplied && (
+          store.sourceConfigured ||
+          store.activeSpaceId !== "default" ||
+          store.stack.length > 0 ||
+          store.tab !== "home"
+        );
+        if (!userMovedAway) {
+          const syncOpts = { lineBase: bootBase, force: fallbackApplied, bumpEpoch: fallbackApplied };
+          if (r.source_profile) store.applySourceProfile(r.source_profile, syncOpts);
+          else store.applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, syncOpts);
+          if (r.user && (r.user as User).id) store.setUser(r.user as User);
+        }
         if (typeof r.strict_security === "boolean") {
           setHtmlStrictSecurity(r.strict_security);
           useStore.setState({
@@ -970,6 +1028,7 @@ export function AppProvider({ children, gate = false }: { children: React.ReactN
         finishBoot(false);
       })
       .catch(() => {
+        if (disposed) return;
         /* 离线或纯浏览器测试环境兜底 */
         finishBoot(true);
       });

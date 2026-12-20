@@ -21,7 +21,7 @@ import { useMediaSession } from "../hooks/useMediaSession";
 import { getPlaybackCapabilities } from "../player/types";
 import { enterMedia3Pip, useMedia3Pip } from "../player/Media3Backend";
 import {
-  IBack, IBoltF, ICompress, IExpand, IList, ILockF, IPauseF, IPip, IPlayF, IStar, IStarF, IVol, IVolMute,
+  IBack, IBoltF, ICompress, IExpand, IList, ILockF, IPip, IPlayF, IStar, IStarF, IVol, IVolMute,
 } from "../icons";
 
 type Props = {
@@ -80,11 +80,13 @@ export async function performFeedLineFailover(opts: {
 function CinemaErrorOverlay({
   err,
   switchingLine,
+  canFailover,
   onRetry,
   onFailover,
 }: {
   err: string;
   switchingLine: boolean;
+  canFailover: boolean;
   onRetry: () => void;
   onFailover: () => void;
 }) {
@@ -103,13 +105,15 @@ function CinemaErrorOverlay({
           >
             重新加载
           </button>
-          <button
-            className="px-3.5 py-1.5 rounded-full brand-grad text-[12px] font-semibold pressable disabled:opacity-60"
-            disabled={switchingLine}
-            onClick={onFailover}
-          >
-            {switchingLine ? "切线中…" : "换线重试"}
-          </button>
+          {canFailover && (
+            <button
+              className="px-3.5 py-1.5 rounded-full brand-grad text-[12px] font-semibold pressable disabled:opacity-60"
+              disabled={switchingLine}
+              onClick={onFailover}
+            >
+              {switchingLine ? "切线中…" : "换线重试"}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -180,8 +184,19 @@ export default function Feed({
 
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<VideoHandle>(null);
+  const initId = videoIds[startIndex];
+  const hasExplicitInit = startEp !== undefined || startTime !== undefined;
+  const [initialRestore] = useState(() => {
+    if (!initId || kind !== "video" || hasExplicitInit) return null;
+    return getProgress(initId) ?? null;
+  });
   const [index, setIndex] = useState(startIndex);
-  const [epMap, setEpMap] = useState<Record<number, number>>(() => (startEp ? { [videoIds[startIndex]]: startEp } : {}));
+  const [epMap, setEpMap] = useState<Record<number, number>>(() => {
+    if (!initId) return {};
+    if (startEp) return { [initId]: startEp };
+    if (initialRestore && initialRestore.ep > 1) return { [initId]: initialRestore.ep };
+    return {};
+  });
   const [details, setDetails] = useState<Record<string, Detail>>({});
   const [playUrls, setPlayUrls] = useState<Record<string, string>>({});
   const [posts, setPosts] = useState<Record<string, Post>>({});
@@ -265,7 +280,11 @@ export default function Feed({
   const rate = playbackRate;
   const setRate = setPlaybackRate;
   const resumeRef = useRef<{ key: string; t: number } | null>(
-    startTime && startTime > 1 ? { key: `${videoIds[startIndex]}:${startEp || 1}`, t: startTime } : null,
+    startTime && startTime > 1
+      ? { key: `${initId}:${startEp || 1}`, t: startTime }
+      : initialRestore && initialRestore.t > 1 && (!initialRestore.dur || initialRestore.t < initialRestore.dur - 3)
+        ? { key: `${initId}:${initialRestore.ep}`, t: initialRestore.t }
+        : null,
   );
   const liveRef = useRef({ id: 0, ep: 1, dur: 0, t: 0 });
   const lastSaveRef = useRef(0);
@@ -348,7 +367,7 @@ export default function Feed({
   const outroTriggeredKeyRef = useRef<string | null>(null);
   const prewarmedKeysRef = useRef(new Set<string>());
   const restoredIdsRef = useRef(
-    new Set<number>(videoIds[startIndex] && (startEp !== undefined || startTime !== undefined) ? [videoIds[startIndex]] : []),
+    new Set<number>(initId && (hasExplicitInit || kind === "video") ? [initId] : []),
   );
 
   const persistLiveProgress = useCallback(() => {
@@ -564,6 +583,7 @@ export default function Feed({
   }, [lineScope]);
 
   useEffect(() => {
+    if (kind !== "video") return undefined;
     let alive = true;
     const need = [videoIds[index], videoIds[index + 1]].filter(Boolean);
     need.forEach((id) => {
@@ -575,7 +595,7 @@ export default function Feed({
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, videoIds, lineScope]);
+  }, [kind, index, videoIds, lineScope]);
 
   useEffect(() => {
     if (kind !== "post" || !curId || posts[postKey]) return undefined;
@@ -588,7 +608,16 @@ export default function Feed({
   }, [kind, curId, lineScope]);
 
   useEffect(() => {
-    if (!curId || playUrls[playKey]) return undefined;
+    if (kind !== "video" || !curId || playUrls[playKey]) return undefined;
+    // 切换至尚未恢复进度的多集剧集时，等待恢复 effect 先更新 epMap，避免以默认第 1 集覆盖历史 ep/t。
+    if (
+      kind === "video" &&
+      epMap[curId] === undefined &&
+      !restoredIdsRef.current.has(curId) &&
+      (getProgress(curId)?.ep ?? 1) > 1
+    ) {
+      return undefined;
+    }
     let alive = true;
     fetchPlayInfo(curId, curEp, rawLineKey)
       .then((info) => {
@@ -680,9 +709,10 @@ export default function Feed({
 
   const onFav = () => {
     if (!curId) return;
+    if (restPoolAvailable && !requireLogin()) return;
     const on = toggleFavLocal(curId);
     toast(on ? "已收藏" : "已取消收藏", on ? "star" : "info");
-    if (restPoolAvailable && requireLogin()) {
+    if (restPoolAvailable) {
       if (kind === "post") api.postCollect(curId, on).catch(() => {});
       else api.collect(curId, on).catch(() => {});
     }
@@ -691,9 +721,11 @@ export default function Feed({
   const onFollow = () => {
     const uid = meta.authorId > 0 ? meta.authorId : undefined;
     if (!uid) return;
+    if (restPoolAvailable && !requireLogin()) return;
     const on = toggleFollowLocal(uid);
-    toast(on ? `已关注 ${detail?.author?.name}` : "已取消关注", on ? "ok" : "info");
-    if (restPoolAvailable && requireLogin()) api.follow(uid, on).catch(() => {});
+    const authorName = detail?.author?.name || meta.author || "作者";
+    toast(on ? `已关注 ${authorName}` : "已取消关注", on ? "ok" : "info");
+    if (restPoolAvailable) api.follow(uid, on).catch(() => {});
   };
 
   const pickEp = useCallback((ep: number) => {
@@ -740,7 +772,16 @@ export default function Feed({
       } else if (index < videoIds.length - 1) {
         go(1);
         toast("当前剧集已完结，为您播放下一部", "info");
-      } else if (!fromOutro) {
+      } else {
+        if (fromOutro) {
+          if (duration > 0) {
+            const endTarget = Math.max(0, duration - 0.15);
+            timeRef.current = endTarget;
+            playbackProgressStore.setTime(endTarget);
+            videoRef.current?.seek(endTarget, false);
+          }
+          videoRef.current?.pause();
+        }
         toast("全剧已播完", "info");
       }
     }
@@ -924,7 +965,8 @@ export default function Feed({
 
   const onTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
     if (isDesktop) return;
-    if (pinchRef.current && e.touches.length < 2) {
+    const isCancel = e.type === "touchcancel";
+    if (pinchRef.current && (isCancel || e.touches.length < 2)) {
       pinchRef.current = null;
       setZoom((prev) => (prev.scale < 1.08 ? { scale: 1, x: 0, y: 0, gesturing: false } : { ...prev, gesturing: false }));
     }
@@ -1164,10 +1206,11 @@ export default function Feed({
           </div>
         )}
 
-        {!playUrl && kind === "video" && !!err && (
+        {!playUrl && !!err && (
           <CinemaErrorOverlay
             err={err}
             switchingLine={switchingLine}
+            canFailover={restPoolAvailable}
             onRetry={() => { dispatchMachine({ type: "RETRY" }); setPlayTry((n) => n + 1); }}
             onFailover={handleFailoverLine}
           />
@@ -1209,6 +1252,7 @@ export default function Feed({
           <CinemaErrorOverlay
             err={err}
             switchingLine={switchingLine}
+            canFailover={restPoolAvailable}
             onRetry={() => { dispatchMachine({ type: "RETRY" }); videoRef.current?.reload(); }}
             onFailover={handleFailoverLine}
           />
@@ -1403,6 +1447,7 @@ export default function Feed({
             nextTitle={episodes.some((e) => e.ep_num === curEp + 1) ? "下一集" : "下一部"}
             onToggle={() => videoRef.current?.toggle()}
             onSeek={(t, source) => {
+              dispatchMachine({ type: "SEEKING", target: t });
               videoRef.current?.seek(t, source);
               timeRef.current = t;
               liveRef.current = { id: curId, ep: curEp, dur: duration, t };

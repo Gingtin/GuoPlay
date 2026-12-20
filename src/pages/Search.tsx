@@ -85,6 +85,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
     if (p > pages && p > 1) return;
     const seq = ++reqSeqRef.current;
     busy.current = true;
+    setErr(null);
     setLoading(true);
     try {
       const res = await api.search(keyword, p, 20);
@@ -115,6 +116,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
     if (!sourceConfigured) { push({ kind: "settings" }); return; }
     setSubmitted(k);
     addSearch(k);
+    setPage(0);
     setItems([]);
     setPages(1);
     void run(k, 1);
@@ -268,6 +270,8 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
   const [tab, setTab] = useState<"hot" | "recommend" | "potential">("hot");
   const [items, setItems] = useState<RankItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [rankErr, setRankErr] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const lineKey = lineBase || getActiveLineKey();
 
   useEffect(() => {
@@ -278,13 +282,21 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
     }
     let alive = true;
     setItems([]);
+    setRankErr(null);
     setLoading(true);
     fetchRanks(tab, lineKey)
       .then((data) => { if (alive) setItems(data); })
-      .catch((e) => { if (alive) { setItems([]); toast((e as Error).message || "榜单加载失败", "info"); } })
+      .catch((e) => {
+        if (alive) {
+          const msg = (e as Error).message || "榜单加载失败";
+          setItems([]);
+          setRankErr(msg);
+          toast(msg, "info");
+        }
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [tab, toast, lineKey, sourceEpoch, sourceConfigured]);
+  }, [tab, toast, lineKey, sourceEpoch, sourceConfigured, retryTick]);
 
   const max = Math.max(1, ...items.map((x) => x.metric_value || 0));
   const meta = RANK_TABS.find((t) => t.k === tab)!;
@@ -335,6 +347,8 @@ export function RankPage({ onBack, wide }: { onBack: () => void; wide: boolean }
                 });
               }} />
           ))
+        ) : rankErr ? (
+          <Empty icon={<ITrophy size={26} />} title="榜单加载失败" sub={rankErr} action="重试" onAction={() => setRetryTick((n) => n + 1)} />
         ) : (
           <Empty icon={<ITrophy size={26} />} title="榜单暂时为空" sub="稍后再来看看，或者去首页刷刷推荐" />
         )}

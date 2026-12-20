@@ -271,30 +271,72 @@ try {
   };
 
   const p1 = useStore.getState().switchSpace("private", "2468");
-  // Wait for api.spaceSwitch microtask to settle so applySourceProfile executes synchronously before lineState resolves
+  // v1.6.1 defers applySourceProfile until api.lineState resolves (avoids double cache-clear flicker).
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(useStore.getState().activeSpaceId, "private");
-  assert.equal(useStore.getState().sourceEpoch, epochBefore + 1);
-  assert.equal(useStore.getState().lineBase, "https://priv.example");
-  const privKey = queryKeys.feed(1, 20);
-  assert.equal(privKey[1], "private");
-  assert.equal(privKey[2], epochBefore + 1);
+  assert.equal(useStore.getState().activeSpaceId, "default");
+  assert.equal(useStore.getState().sourceEpoch, epochBefore);
 
   // Switch back to default before private's slow lineState resolves
   await useStore.getState().switchSpace("default");
   assert.equal(useStore.getState().activeSpaceId, "default");
   assert.equal(useStore.getState().lineBase, "https://def-fresh.example");
+  assert.ok(useStore.getState().sourceEpoch > epochBefore);
+  const defEpoch = useStore.getState().sourceEpoch;
+  const defKey = queryKeys.feed(1, 20);
+  assert.equal(defKey[1], "default");
+  assert.equal(defKey[2], defEpoch);
 
-  // Resolving stale private lineState must NOT overwrite current default space's lineBase
+  // Resolving stale private lineState must NOT overwrite current default space's lineBase or epoch
   resolveLinePrivate({ base: "https://stale-priv.example", default: "https://stale-priv.example", fixed: [] });
   await p1;
   assert.equal(useStore.getState().activeSpaceId, "default");
   assert.equal(useStore.getState().lineBase, "https://def-fresh.example");
-  results.push("switchSpace synchronously advances scope and drops stale lineState");
+  assert.equal(useStore.getState().sourceEpoch, defEpoch);
+  results.push("switchSpace defers applySourceProfile until lineState settles and drops stale lineState");
 } finally {
   api.spaceSwitch = origSpaceSwitch;
   api.lineState = origLineState;
 }
+
+// 7. loadPersist validates malformed fields, dedupes/caps history, cleans legacy key, and syncActiveLine bumps sourceEpoch
+check("loadPersist sanitizes malformed storage, removes legacy key after save, and syncActiveLine bumps epoch", () => {
+  localStorage.clear();
+  localStorage.setItem("hghub_app_v1", JSON.stringify({
+    likes: [1, 1, -2, "bad", 3],
+    favs: "not-an-array",
+    follows: [5, null, 5],
+    searchHist: ["  a  ", "", "a", 123, "b"],
+    volume: Infinity,
+    screenDim: 99,
+    history: [
+      { id: 10, ep: 1, t: 5, dur: 60, at: 100 },
+      { id: 10, ep: 2, t: 20, dur: 60, at: 200 },
+      ...Array.from({ length: 85 }, (_, i) => ({ id: i + 100, ep: 1, t: 0, dur: 10, at: 1000 + i })),
+    ],
+  }));
+  const migrated = loadPersist("default");
+  assert.deepEqual(migrated.likes, [1, 3]);
+  assert.deepEqual(migrated.favs, []);
+  assert.deepEqual(migrated.follows, [5]);
+  assert.deepEqual(migrated.searchHist, ["a", "b"]);
+  assert.equal(migrated.volume, 0.7);
+  assert.equal(migrated.screenDim, 0.75);
+  assert.equal(migrated.history.length, 80);
+  assert.equal(migrated.history[0].id, 184);
+
+  useStore.getState().applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, { force: true });
+  useStore.getState().addSearch("new");
+  assert.equal(localStorage.getItem("hghub_app_v1"), null, "legacy key must be removed after migrating write");
+
+  localStorage.setItem(LS_KEY("default"), "[]");
+  assert.deepEqual(loadPersist("default").likes, []);
+
+  const beforeEpoch = useStore.getState().sourceEpoch;
+  useStore.getState().syncActiveLine("https://line-a.example", { clearCaches: true });
+  assert.equal(useStore.getState().sourceEpoch, beforeEpoch + 1);
+  useStore.getState().syncActiveLine("https://line-a.example", { clearCaches: false });
+  assert.equal(useStore.getState().sourceEpoch, beforeEpoch + 1, "same line must not bump sourceEpoch");
+});
 
 console.log(JSON.stringify({ passed: results.length, failed: 0, checks: results }));

@@ -51,3 +51,8 @@ AGENTS.md
 
 # Screenshots & temporary emulator captures
 screen_*.png
+
+# Platform-generated Tauri schemas (generated locally per host OS)
+src-tauri/gen/schemas/linux-schema.json
+src-tauri/gen/schemas/macos-schema.json
+src-tauri/gen/schemas/ios-schema.json

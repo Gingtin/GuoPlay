@@ -73,8 +73,22 @@ pub async fn mirrors() -> Result<Value, String> {
     };
     let js = get_text(&js_url, expected_origin.as_deref()).await?;
 
-    let domains = js_array(&js, "var urls");
-    let subs = js_array(&js, "var subdomains");
+    let domains = {
+        let primary = extract_js_domain_array(&js, &["urls"]);
+        if primary.is_empty() {
+            extract_js_domain_array(&html, &["urls"])
+        } else {
+            primary
+        }
+    };
+    let subs = {
+        let primary = extract_js_domain_array(&js, &["subdomains"]);
+        if primary.is_empty() {
+            extract_js_domain_array(&html, &["subdomains"])
+        } else {
+            primary
+        }
+    };
     if domains.is_empty() {
         return Err("地址发布页格式有变化：没找到镜像域名".to_string());
     }
@@ -82,14 +96,23 @@ pub async fn mirrors() -> Result<Value, String> {
     let mut raw_candidates: Vec<String> = Vec::new();
     let mut seen_host = HashSet::new();
     'outer: for domain in domains {
-        let domain = domain.trim_end_matches('/').to_string();
+        let domain = domain
+            .trim()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_string();
         if domain.is_empty() {
             continue;
         }
         let hosts: Vec<String> = if subs.is_empty() {
             vec![domain.clone()]
         } else {
-            subs.iter().map(|s| format!("{s}.{domain}")).collect()
+            subs.iter()
+                .map(|s| s.trim().trim_matches('.'))
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s}.{domain}"))
+                .collect()
         };
         for host in hosts {
             if !seen_host.insert(host.clone()) {
@@ -217,15 +240,22 @@ async fn probe_one(
             let body = crate::net::read_bounded_text(r, 512 * 1024)
                 .await
                 .unwrap_or_default();
+            let clean_body = body.trim_start_matches('\u{feff}');
+            let parsed_json = if ctype.to_ascii_lowercase().contains("json") {
+                serde_json::from_str::<Value>(clean_body).ok()
+            } else {
+                None
+            };
             let challenge = cf_mitigated
-                || ((status == 403 || status == 503 || status < 400)
-                    && crate::net::is_challenge_html(&body));
-            let html_like = crate::net::is_html_like(&ctype, &body);
-            let parsed_ok = status == 200
+                || (parsed_json.is_none()
+                    && (status == 403 || status == 503 || status < 400)
+                    && crate::net::is_challenge_html(clean_body));
+            let html_like = parsed_json.is_none() && crate::net::is_html_like(&ctype, clean_body);
+            let parsed_ok = (200..300).contains(&status)
                 && !challenge
                 && !html_like
-                && serde_json::from_str::<Value>(&body)
-                    .ok()
+                && parsed_json
+                    .or_else(|| serde_json::from_str::<Value>(clean_body).ok())
                     .and_then(|v| v.get("status").and_then(Value::as_i64))
                     == Some(1);
 
@@ -300,17 +330,91 @@ async fn get_text(url: &str, expected_origin: Option<&str>) -> Result<String, St
     crate::net::read_bounded_text(resp, MAX_PUBLISH_TEXT_BYTES).await
 }
 
-/// 从 HTML 里挑出脚本地址（发布页只有一个 `publish.js?<版本>`）。
+/// 从 HTML `<script>` 标签里挑出脚本地址（兼容单/双/无引号、大小写与 `&amp;`，优先 `publish*.js`）。
 fn script_src(html: &str) -> Option<String> {
-    let mut rest = html;
-    while let Some(i) = rest.find("src=\"") {
-        let after = &rest[i + 5..];
-        let end = after.find('"')?;
-        let candidate = &after[..end];
-        if candidate.contains(".js") {
-            return Some(candidate.to_string());
+    let lower = html.to_ascii_lowercase();
+    let mut rest_idx = 0usize;
+    let mut fallback: Option<String> = None;
+    while let Some(rel) = lower[rest_idx..].find("<script") {
+        let tag_start = rest_idx + rel;
+        let after_name = tag_start + 7;
+        if let Some(ch) = lower[after_name..].chars().next() {
+            if !ch.is_ascii_whitespace() && ch != '>' && ch != '/' {
+                rest_idx = after_name;
+                continue;
+            }
         }
-        rest = &after[end..];
+        let Some(tag_end_rel) = html[after_name..].find('>') else {
+            break;
+        };
+        let attrs = &html[after_name..after_name + tag_end_rel];
+        let attrs_lower = &lower[after_name..after_name + tag_end_rel];
+        if let Some(src) = extract_html_attr(attrs, attrs_lower, "src") {
+            let decoded = src.replace("&amp;", "&").trim().to_string();
+            if decoded.to_ascii_lowercase().contains(".js") {
+                if decoded.to_ascii_lowercase().contains("publish") {
+                    return Some(decoded);
+                }
+                if fallback.is_none() {
+                    fallback = Some(decoded);
+                }
+            }
+        }
+        rest_idx = after_name + tag_end_rel + 1;
+    }
+    fallback
+}
+
+fn extract_html_attr<'a>(attrs: &'a str, attrs_lower: &str, name: &str) -> Option<&'a str> {
+    let bytes = attrs_lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' && bytes[i] != b'>' {
+            i += 1;
+        }
+        let key = &attrs_lower[start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let val = match bytes[i] {
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                let vs = i;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                let slice = &attrs[vs..i];
+                if i < bytes.len() {
+                    i += 1;
+                }
+                slice
+            }
+            _ => {
+                let vs = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                &attrs[vs..i]
+            }
+        };
+        if key == name {
+            return Some(val);
+        }
     }
     None
 }
@@ -331,40 +435,148 @@ fn resolve_publish_script_url(
     Ok(js_url.to_string())
 }
 
-/// 取 JS 里 `var <name> = [ ... ]` 的字符串数组（去掉行尾 `//` 注释，但保留字符串里的 `//`）。
-fn js_array(src: &str, decl: &str) -> Vec<String> {
-    let Some(at) = src.find(decl) else {
-        return Vec::new();
-    };
-    let rest = &src[at..];
-    let Some(open) = rest.find('[') else {
-        return Vec::new();
-    };
-    let Some(close) = rest[open..].find(']') else {
-        return Vec::new();
-    };
-    strip_line_comments(&rest[open + 1..open + close])
-        .split(',')
-        .map(|raw| {
-            raw.trim()
-                .trim_matches(|c: char| c == '\'' || c == '"')
-                .trim()
-                .to_string()
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
+fn extract_js_domain_array(src: &str, names: &[&str]) -> Vec<String> {
+    let clean = strip_js_comments(src);
+    for name in names {
+        for decl in [
+            format!("var {name}"),
+            format!("let {name}"),
+            format!("const {name}"),
+            format!("window.{name}"),
+            (*name).to_string(),
+        ] {
+            let items = js_array_from_clean(&clean, &decl);
+            if !items.is_empty() {
+                return items;
+            }
+        }
+    }
+    Vec::new()
 }
 
-/// 去掉 `//` 行尾注释（引号内的 `//` 是 URL，不能动）。
-fn strip_line_comments(body: &str) -> String {
+/// 取 JS 里 `var <name> = [ ... ]` 的字符串数组（兼容注释、转义 `\/` 与引号）。
+#[cfg_attr(not(test), allow(dead_code))]
+fn js_array(src: &str, decl: &str) -> Vec<String> {
+    let clean = strip_js_comments(src);
+    js_array_from_clean(&clean, decl)
+}
+
+fn js_array_from_clean(src: &str, decl: &str) -> Vec<String> {
+    let mut search_from = 0usize;
+    while let Some(rel) = src[search_from..].find(decl) {
+        let at = search_from + rel;
+        let after_decl = at + decl.len();
+        search_from = after_decl;
+        // 避免 `urls` 误匹配 `urlsBackup` 或 `myurls`
+        if let Some(prev) = src[..at].chars().next_back() {
+            if prev.is_ascii_alphanumeric() || prev == '_' || prev == '$' {
+                continue;
+            }
+        }
+        if let Some(next) = src[after_decl..].chars().next() {
+            if next.is_ascii_alphanumeric() || next == '_' || next == '$' {
+                continue;
+            }
+        }
+        let rest = src[after_decl..].trim_start();
+        let Some(after_eq) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let after_eq = after_eq.trim_start();
+        if !after_eq.starts_with('[') {
+            continue;
+        }
+        let Some(inner) = slice_bracket_body(after_eq) else {
+            continue;
+        };
+        let items = parse_js_string_list(inner);
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    Vec::new()
+}
+
+fn slice_bracket_body(s: &str) -> Option<&str> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, c) in s.char_indices().skip(1) {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == ']' {
+            return Some(&s[1..idx]);
+        }
+    }
+    None
+}
+
+fn parse_js_string_list(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let flush = |cur: &mut String, out: &mut Vec<String>| {
+        let item = cur
+            .trim()
+            .trim_matches(|c: char| c == '\'' || c == '"')
+            .trim()
+            .replace("\\/", "/");
+        cur.clear();
+        if !item.is_empty() {
+            out.push(item);
+        }
+    };
+    for c in body.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                if c == '/' {
+                    cur.push('/');
+                } else {
+                    cur.push(c);
+                }
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == ',' {
+            flush(&mut cur, &mut out);
+        } else {
+            cur.push(c);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+/// 去掉 `//` 行尾注释与 `/* ... */` 块注释（保留引号内 URL 中的 `//` 与转义字符）。
+fn strip_js_comments(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut quote: Option<char> = None;
+    let mut escaped = false;
     let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
         match quote {
             Some(q) => {
                 out.push(c);
-                if c == q {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == q {
                     quote = None;
                 }
             }
@@ -378,6 +590,18 @@ fn strip_line_comments(body: &str) -> String {
                             out.push('\n');
                             break;
                         }
+                    }
+                } else if c == '/' && chars.peek() == Some(&'*') {
+                    let _ = chars.next();
+                    let mut prev = '\0';
+                    for n in chars.by_ref() {
+                        if prev == '*' && n == '/' {
+                            break;
+                        }
+                        if n == '\n' {
+                            out.push('\n');
+                        }
+                        prev = n;
                     }
                 } else {
                     out.push(c);
@@ -510,6 +734,33 @@ var foreverUrls = [
         println!(
             "{}",
             serde_json::to_string_pretty(&probe(urls).await).expect("json")
+        );
+    }
+
+    #[test]
+    fn parses_compat_publish_html_and_js_variants() {
+        let html = r#"<html><img src="logo.js"><SCRIPT SRC='assets/publish.js?v=2&amp;t=9'></SCRIPT></html>"#;
+        assert_eq!(
+            script_src(html).as_deref(),
+            Some("assets/publish.js?v=2&t=9")
+        );
+        let js = r#"
+            // var urls = ["commented.example"];
+            const urlsBackup = ["wrong.example"];
+            /* block comment */
+            const urls = [
+                'https:\/\/mirror-a.example\/',
+                "mirror-b.example",
+            ];
+            let subdomains = ["www", "m",];
+        "#;
+        assert_eq!(
+            extract_js_domain_array(js, &["urls"]),
+            vec!["https://mirror-a.example/", "mirror-b.example"]
+        );
+        assert_eq!(
+            extract_js_domain_array(js, &["subdomains"]),
+            vec!["www", "m"]
         );
     }
 }

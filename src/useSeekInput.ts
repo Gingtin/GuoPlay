@@ -16,7 +16,9 @@ export function useSeekInput({ time, duration, enabled = true, resetKey, onSeek,
   const seekable = enabled && Number.isFinite(duration) && duration > 0;
   const release = () => {
     const p = pointer.current; pointer.current = null;
-    if (p?.el.hasPointerCapture(p.id)) p.el.releasePointerCapture(p.id);
+    try {
+      if (p?.el.hasPointerCapture(p.id)) p.el.releasePointerCapture(p.id);
+    } catch { /* ignore */ }
   };
   const cancel = () => {
     const p = pointer.current;
@@ -43,7 +45,7 @@ export function useSeekInput({ time, duration, enabled = true, resetKey, onSeek,
         e.currentTarget.focus({ preventScroll: true });
         const target = targetAt(e);
         pointer.current = { id: e.pointerId, x: e.clientX, moved: false, target, el: e.currentTarget };
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
         setPreview(target);
         latest.current.onInteraction?.("down", "pointer", time, target);
         latest.current.onInteraction?.("change", "click", target);

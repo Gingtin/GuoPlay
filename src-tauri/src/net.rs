@@ -312,18 +312,21 @@ fn build_client(
             .timeout(Duration::from_secs(20))
             .gzip(true)
             .brotli(true)
+            .deflate(true)
             .pool_idle_timeout(Duration::from_secs(60))
             .pool_max_idle_per_host(4),
         ClientKind::Media => builder
             .read_timeout(MEDIA_READ_TIMEOUT)
             .gzip(true)
             .brotli(true)
+            .deflate(true)
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(MEDIA_MAX_CONCURRENT_PER_HOST),
         ClientKind::MediaStream => builder
             .read_timeout(MEDIA_READ_TIMEOUT)
             .gzip(false)
             .brotli(false)
+            .deflate(false)
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(MEDIA_MAX_CONCURRENT_PER_HOST),
     };
@@ -566,6 +569,9 @@ async fn get_inner(
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok(response);
             }
+            if auth_header.is_some() {
+                return Err("携带认证信息的请求不允许跟随重定向".into());
+            }
             if hop == 5 {
                 return Err("重定向次数超过限制".into());
             }
@@ -670,10 +676,42 @@ fn heal_media_client(reason: &str) {
     heal_with_debounce(&LAST_MEDIA_HEAL, reason, refresh_media_clients);
 }
 
+fn decode_http_text_bytes(buf: Vec<u8>, content_type: Option<&str>) -> String {
+    if let Some(ct) = content_type {
+        for part in ct.split(';').skip(1) {
+            let trimmed = part.trim();
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("charset") {
+                    let label = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if let Some(enc) = encoding_rs::Encoding::for_label(label.as_bytes()) {
+                        if enc != encoding_rs::UTF_8 {
+                            let (cow, _, _) = enc.decode(&buf);
+                            return cow.into_owned();
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    match String::from_utf8(buf) {
+        Ok(s) => s,
+        Err(e) => {
+            let raw = e.into_bytes();
+            let (cow, _, had_errors) = encoding_rs::GB18030.decode(&raw);
+            if !had_errors {
+                cow.into_owned()
+            } else {
+                String::from_utf8_lossy(&raw).into_owned()
+            }
+        }
+    }
+}
+
 /// reqwest 的 `Display` 只有「error sending request for url (...)」，
 /// 真正的原因（dns error / connection refused / invalid peer certificate）
 /// 藏在 `source()` 链里。展开成一行，界面和 debug.log 才有排查价值。
-/// 有界读取 HTTP 响应文本，防止超大响应导致内存溢出。
+/// 有界读取 HTTP 响应文本，防止超大响应导致内存溢出，并支持常见中文 charset 解码。
 pub async fn read_bounded_text(
     mut resp: reqwest::Response,
     max_bytes: usize,
@@ -684,6 +722,11 @@ pub async fn read_bounded_text(
     {
         return Err("响应体积超出上限".to_string());
     }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let cap = resp
         .content_length()
         .and_then(|n| usize::try_from(n).ok())
@@ -695,8 +738,7 @@ pub async fn read_bounded_text(
         }
         buf.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8(buf)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    Ok(decode_http_text_bytes(buf, content_type.as_deref()))
 }
 
 pub fn err_text(e: &reqwest::Error) -> String {
@@ -780,7 +822,12 @@ pub async fn diagnose() -> Value {
 }
 
 fn retryable_error(error: &str) -> bool {
-    if error == "401" {
+    if error == "401"
+        || error.contains("目标地址无效")
+        || error.contains("目标缺少主机名")
+        || error.contains("内容服务地址无效")
+        || error.contains("响应体积超出上限")
+    {
         return false;
     }
     if let Some(status) = error
@@ -1051,8 +1098,7 @@ async fn send_edge_attempt(
             }
             if let Some(t) = token {
                 if !t.is_empty()
-                    && (!network_policy::strict_security()
-                        || trusted_auth_origin(&target.origin().ascii_serialization()))
+                    && trusted_auth_origin(&target.origin().ascii_serialization())
                 {
                     req = req.header("Authorization", format!("Bearer {t}"));
                 }
@@ -1120,21 +1166,27 @@ async fn send_edge_attempt(
             {
                 return Err(EdgeAttemptError::new(err_msg, category));
             }
-            if text.trim().is_empty() {
+            let clean_text = text.trim_start_matches('\u{feff}');
+            if clean_text.trim().is_empty() {
                 return Ok(Value::Null);
             }
-            if is_html_like(&ctype, &text) {
+            if ctype.to_ascii_lowercase().contains("json") {
+                if let Ok(parsed) = serde_json::from_str::<Value>(clean_text) {
+                    return Ok(parsed);
+                }
+            }
+            if is_html_like(&ctype, clean_text) {
                 return Err(EdgeAttemptError::new(
                     format!(
                         "线路返回非预期 HTML 页面: {}",
-                        text.chars().take(160).collect::<String>()
+                        clean_text.chars().take(160).collect::<String>()
                     ),
                     FailureCategory::UnexpectedHtml,
                 ));
             }
-            return serde_json::from_str::<Value>(&text).map_err(|e| {
+            return serde_json::from_str::<Value>(clean_text).map_err(|e| {
                 EdgeAttemptError::new(
-                    format!("{e}: {}", text.chars().take(160).collect::<String>()),
+                    format!("{e}: {}", clean_text.chars().take(160).collect::<String>()),
                     FailureCategory::UnexpectedHtml,
                 )
             });
@@ -1348,14 +1400,7 @@ pub async fn edge(
         return Err("业务请求路径无效".into());
     }
     let is_auth_endpoint = path.starts_with("/api/account/");
-    if network_policy::strict_security()
-        && (token.is_some()
-            || matches!(
-                path,
-                "/api/account/loginByPassword" | "/api/account/registerByPassword"
-            ))
-        && !trusted_auth_origin(&cur)
-    {
+    if (token.is_some() || is_auth_endpoint) && !trusted_auth_origin(&cur) {
         return Err("镜像线路仅供游客浏览；登录/注册请切换到固定线路".into());
     }
 
@@ -1511,6 +1556,7 @@ pub async fn get_media_stream(
     };
 
     let mut last_err = String::from("network error");
+    let mut omit_referer = false;
     for attempt in 0..2 {
         let attempt_res = tokio::time::timeout(MEDIA_TTFB_TIMEOUT, async {
             let mut next = initial.clone();
@@ -1536,8 +1582,10 @@ pub async fn get_media_stream(
                     }),
                 );
                 let mut request = http.get(target.clone());
-                if let Some(ref r) = referer {
-                    request = request.header("Referer", r);
+                if !omit_referer {
+                    if let Some(ref r) = referer {
+                        request = request.header("Referer", r);
+                    }
                 }
                 if let Some(r) = range {
                     request = request.header("Range", r);
@@ -1585,7 +1633,14 @@ pub async fn get_media_stream(
         .and_then(|r| r);
 
         match attempt_res {
-            Ok(resp) => return Ok((resp, permit)),
+            Ok(resp) => {
+                // 部分第三方媒体 CDN 会对异源 Referer 返回 403；首次遇 403 且带 Referer 时自动剥离重试一次。
+                if attempt == 0 && !omit_referer && referer.is_some() && resp.status().as_u16() == 403 {
+                    omit_referer = true;
+                    continue;
+                }
+                return Ok((resp, permit));
+            }
             Err(e) => {
                 last_err = e;
                 if !retryable_error(&last_err) {
@@ -1608,6 +1663,14 @@ pub async fn fetch_bytes_lane(
     url: &str,
     lane: MediaLane,
 ) -> Result<(Option<String>, Vec<u8>), MediaNetError> {
+    let (ctype, _final_url, bytes) = fetch_bytes_with_url_lane(url, lane).await?;
+    Ok((ctype, bytes))
+}
+
+pub async fn fetch_bytes_with_url_lane(
+    url: &str,
+    lane: MediaLane,
+) -> Result<(Option<String>, String, Vec<u8>), MediaNetError> {
     static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let resource = crate::playback_log::resource_id(url);
@@ -1620,6 +1683,7 @@ pub async fn fetch_bytes_lane(
     let mut headers_ms = None;
     let result = async {
         let (mut resp, _permit) = get_media_stream(url, None, lane, false).await?;
+        let final_url = resp.url().to_string();
         status = Some(resp.status().as_u16());
         headers_ms = Some(started.elapsed().as_millis() as u64);
         if !resp.status().is_success() {
@@ -1651,7 +1715,7 @@ pub async fn fetch_bytes_lane(
             }
             out.extend_from_slice(&chunk);
         }
-        Ok((ctype, out))
+        Ok((ctype, final_url, out))
     }
     .await;
     crate::playback_log::record(
@@ -1663,7 +1727,7 @@ pub async fn fetch_bytes_lane(
             "status": status,
             "headers_ms": headers_ms,
             "elapsed_ms": started.elapsed().as_millis() as u64,
-            "bytes": result.as_ref().ok().map(|(_, bytes)| bytes.len()),
+            "bytes": result.as_ref().ok().map(|(_, _, bytes)| bytes.len()),
             "error_kind": result.as_ref().err().map(|e| match e {
                 MediaNetError::Busy => "busy",
                 MediaNetError::Upstream(msg) => crate::playback_log::error_kind(msg),
@@ -1938,6 +2002,7 @@ mod tests {
                 Some(json!({"password":"secret"})),
                 None,
             ),
+            ("/api/account/me", None, None),
             ("/api/videos", None, Some("secret-token")),
         ] {
             let err = edge("https://mirror.invalid", "POST", path, body, token)
@@ -2186,6 +2251,23 @@ mod tests {
         };
         let name_ok = reqwest::dns::Name::from_str("localhost").unwrap();
         assert!(allowed_resolver.resolve(name_ok).await.is_ok());
+    }
+
+    #[test]
+    fn decodes_gbk_and_utf8_http_text_accurately() {
+        let (gbk_bytes, _, _) = encoding_rs::GBK.encode("短剧发布页");
+        assert_eq!(
+            decode_http_text_bytes(gbk_bytes.to_vec(), Some("text/html; charset=gbk")),
+            "短剧发布页"
+        );
+        assert_eq!(
+            decode_http_text_bytes(gbk_bytes.to_vec(), Some("text/plain")),
+            "短剧发布页"
+        );
+        assert_eq!(
+            decode_http_text_bytes("正常 UTF-8".as_bytes().to_vec(), Some("application/json; charset=utf-8")),
+            "正常 UTF-8"
+        );
     }
 
     /// 手动跑：`cargo test --lib -- --ignored net::tests::diag -- --nocapture`

@@ -19,10 +19,94 @@ function isInternalWebviewHost(host: string): boolean {
   return h === "tauri.localhost" || h === "guoplay.localhost" || h === "ipc.localhost";
 }
 
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return [nums[0], nums[1], nums[2], nums[3]];
+}
+
+function isAllowedIpv4([a, b, c]: [number, number, number, number]): boolean {
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseIpv6Segments(raw: string): number[] | null {
+  const parts = raw.split("::");
+  if (parts.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return null;
+        const v4 = parseIpv4Octets(tok);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  const left = parseSide(parts[0]);
+  if (!left) return null;
+  if (parts.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(parts[1]);
+  if (!right || left.length + right.length >= 8) return null;
+  return [...left, ...new Array<number>(8 - left.length - right.length).fill(0), ...right];
+}
+
+function isLoopbackOrUnspecifiedHost(host: string): boolean {
+  const h = host.replace(/\.+$/, "").toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  if (h.startsWith("[") && h.endsWith("]")) {
+    const s = parseIpv6Segments(h.slice(1, -1));
+    if (!s) return true;
+    const isAllZeroPrefix = s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 0 && s[4] === 0;
+    if (isAllZeroPrefix && s[5] === 0 && s[6] === 0 && (s[7] === 0 || s[7] === 1)) return true;
+    if (isAllZeroPrefix && s[5] === 0xffff) {
+      const a = (s[6] >> 8) & 0xff;
+      return a === 0 || a === 127;
+    }
+    return false;
+  }
+  const v4 = parseIpv4Octets(h);
+  return Boolean(v4 && (v4[0] === 0 || v4[0] === 127));
+}
+
 function isInternalProxyUrl(url: URL): boolean {
   if (isInternalWebviewHost(url.hostname)) return true;
   const proxyOrigin = getMediaOrigin();
-  return Boolean(proxyOrigin && url.origin === proxyOrigin);
+  if (!proxyOrigin) return false;
+  if (url.origin === proxyOrigin) return true;
+  try {
+    const proxyPort = new URL(proxyOrigin).port;
+    if (proxyPort && url.port === proxyPort && isLoopbackOrUnspecifiedHost(url.hostname)) {
+      return true;
+    }
+  } catch { /* ignore malformed proxyOrigin */ }
+  return false;
 }
 
 function isPrivateOrLocalHost(host: string): boolean {
@@ -32,33 +116,26 @@ function isPrivateOrLocalHost(host: string): boolean {
     return true;
   }
   if (h.startsWith("[") && h.endsWith("]")) {
-    const v6 = h.slice(1, -1).toLowerCase();
-    if (v6 === "::1" || v6 === "::" || v6.startsWith("fe80:") || v6.startsWith("fc") || v6.startsWith("fd") || v6.startsWith("::ffff:")) {
-      return true;
+    const s = parseIpv6Segments(h.slice(1, -1));
+    if (!s) return true;
+    if (s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 0 && s[4] === 0 && s[5] === 0xffff) {
+      const v4: [number, number, number, number] = [
+        (s[6] >> 8) & 0xff,
+        s[6] & 0xff,
+        (s[7] >> 8) & 0xff,
+        s[7] & 0xff,
+      ];
+      return !isAllowedIpv4(v4);
     }
-    return false;
+    const allowedV6 =
+      (s[0] & 0xe000) === 0x2000 &&
+      s[0] !== 0x2002 &&
+      !(s[0] === 0x2001 && (s[1] < 0x0200 || s[1] === 0x0db8)) &&
+      !(s[0] === 0x3fff && s[1] < 0x1000);
+    return !allowedV6;
   }
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 192 && b === 0 && (c === 0 || c === 2)) ||
-      (a === 192 && b === 88 && c === 99) ||
-      (a === 198 && b === 51 && c === 100) ||
-      (a === 203 && b === 0 && c === 113)
-    ) {
-      return true;
-    }
-  }
+  const v4 = parseIpv4Octets(h);
+  if (v4) return !isAllowedIpv4(v4);
   return false;
 }
 
@@ -172,7 +249,7 @@ function proxyImages(html: string, strict = strictSecurity): string {
   return doc.body.innerHTML;
 }
 
-const COMPAT_FORBID_TAGS = ["form", "area", "input", "button", "track"];
+const COMPAT_FORBID_TAGS = ["style", "form", "area", "input", "button", "track"];
 const COMPAT_FORBID_ATTR = ["style"];
 
 const STRICT_TAGS = [

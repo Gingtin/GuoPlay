@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore, useStoreFields, type FeedContext, type Page, type Tab } from "./store";
-import { api, isMobile, selfTest } from "./api";
+import { isMobile, selfTest } from "./api";
+import { fetchFeedPage } from "./queries";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { hasOpenOverlay, runBack } from "./back";
 import Home from "./pages/Home";
@@ -89,9 +90,14 @@ function StackFeedPage({
   bottomInset: number;
 }) {
   const [videoIds, setVideoIds] = useState<number[]>(page.videoIds);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const pageRef = useRef(Math.floor(Math.random() * 25) + 1);
+  const pageRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const initialId = page.videoIds[page.index];
   const savedProgress =
     page.startEp === undefined && page.startTime === undefined && initialId
@@ -99,11 +105,12 @@ function StackFeedPage({
       : undefined;
 
   const handleNearEnd = useCallback(async () => {
-    if (loadingMore || !hasMore) return;
-    setLoadingMore(true);
+    if (loadingMoreRef.current || !hasMore) return;
+    loadingMoreRef.current = true;
     try {
       const nextPage = pageRef.current + 1;
-      const res = await api.feed(nextPage, 10);
+      const res = await fetchFeedPage(nextPage, 10);
+      if (!mountedRef.current) return;
       const items = res?.items || [];
       if (items.length) {
         pageRef.current = nextPage;
@@ -118,9 +125,9 @@ function StackFeedPage({
     } catch {
       /* 静默失败 */
     } finally {
-      setLoadingMore(false);
+      loadingMoreRef.current = false;
     }
-  }, [loadingMore, hasMore]);
+  }, [hasMore]);
 
   return (
     <Feed
@@ -240,7 +247,6 @@ function AppBody() {
   const isMobile = platform === "android" || platform === "ios";
   const mainRef = useRef<HTMLDivElement>(null);
   const wide = useWideContainer(mainRef, !isMobile);
-  const [collapsed] = useState(false);
 
   useGlobalShortcuts();
 
@@ -254,7 +260,7 @@ function AppBody() {
 
   return (
     <div key={activeSpaceId} className="absolute inset-0 flex bg-canvas">
-      {!isMobile && <DesktopRail collapsed={collapsed} />}
+      {!isMobile && <DesktopRail collapsed={false} />}
       <div ref={mainRef} className="relative flex-1 min-w-0 overflow-hidden win-main">
         <div className={vis("home")}><Home active={pageActive && tab === "home"} bottomInset={bottomInset} wide={wide} /></div>
         <div className={vis("search")}><Suspense fallback={<PageFallback />}><Search active={pageActive && tab === "search"} wide={wide} /></Suspense></div>
@@ -291,7 +297,7 @@ function DesktopShell() {
 }
 
 function ShellInner({ collapsed, theater, onToggleSidebar }: { collapsed: boolean; theater: boolean; onToggleSidebar: () => void }) {
-  const { stack, pop, loginOpen, tab, platform, activeSpaceId, sourceConfigured } = useStoreFields("stack", "pop", "loginOpen", "tab", "platform", "activeSpaceId", "sourceConfigured");
+  const { stack, pop, loginOpen, tab, activeSpaceId, sourceConfigured } = useStoreFields("stack", "pop", "loginOpen", "tab", "activeSpaceId", "sourceConfigured");
   const mainRef = useRef<HTMLDivElement>(null);
   const wide = useWideContainer(mainRef, true);
 
@@ -384,8 +390,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV || !useStore.getState().sourceConfigured) return;
     const t = window.setTimeout(() => {
+      if (!useStore.getState().sourceConfigured) return;
       selfTest().then((r) => { invoke("debug_log", { msg: r }).catch(() => {}); }).catch(() => {});
     }, 2500);
     return () => window.clearTimeout(t);

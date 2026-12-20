@@ -70,6 +70,10 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
     setPages(1);
     setErr(null);
     void loadMore(1);
+    return () => {
+      reqSeqRef.current += 1;
+      busy.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
   useEffect(() => {
@@ -122,7 +126,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
             {Array.from({ length: wide ? 8 : 6 }).map((_, i) => <SkeletonWaterfallCard key={i} />)}
           </div>
         ) : err ? (
-          <Empty icon={<IFireF size={26} />} title="加载失败" sub={err} action="重试" onAction={() => { void loadMore(); }} />
+          <Empty icon={<IFireF size={26} />} title="加载失败" sub={err} action="重试" onAction={() => { void loadMore(1); }} />
         ) : (
           <Empty icon={<IFireF size={26} />} title="暂无社区内容" sub="稍后再来看看" />
         )}

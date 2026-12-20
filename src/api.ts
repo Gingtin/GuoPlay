@@ -80,13 +80,28 @@ export const isLocalMedia = (src: string) => {
   return src.startsWith("http://guoplay.localhost/") || src.startsWith("guoplay://localhost/");
 };
 
-/** 封面：经本地代理 AES 解密并缓存。 */
-export const cover = (url?: string, _w = 480) =>
-  url && mediaProxyBase ? `${mediaProxyBase}/img?u=${encodeURIComponent(url)}` : "";
+function normalizeExternalMediaUrl(raw?: string): string {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  if (s.startsWith("//")) return `https:${s}`;
+  return s;
+}
+
+/** 封面：经本地代理 AES 解密并缓存；已代理或 data:/blob: 地址直接返回。 */
+export const cover = (url?: string, _w = 480) => {
+  const norm = normalizeExternalMediaUrl(url);
+  if (!norm) return "";
+  if (isLocalMedia(norm) || norm.startsWith("data:") || norm.startsWith("blob:")) return norm;
+  return mediaProxyBase ? `${mediaProxyBase}/img?u=${encodeURIComponent(norm)}` : "";
+};
 
 /** 播放列表：经本地代理改写分片地址，规避 CORS 与防盗链。 */
-export const playlist = (url: string) =>
-  url && mediaProxyBase ? `${mediaProxyBase}/hls?u=${encodeURIComponent(url)}` : "";
+export const playlist = (url: string) => {
+  const norm = normalizeExternalMediaUrl(url);
+  if (!norm) return "";
+  if (isLocalMedia(norm)) return norm;
+  return mediaProxyBase ? `${mediaProxyBase}/hls?u=${encodeURIComponent(norm)}` : "";
+};
 
 function redactProxyUrl(raw: string): string {
   return mediaProxyBase ? raw.split(mediaProxyBase).join("[local-proxy]") : raw;
@@ -108,7 +123,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     if (status) {
       throw new Error(`服务器请求失败（HTTP ${status}），请稍后重试或在设置中切换线路`);
     }
-    throw new Error(msg.length > 140 ? `${msg.slice(0, 140)}…` : msg);
+    throw new Error(msg.length > 280 ? `${msg.slice(0, 280)}…` : msg);
   }
 }
 
@@ -399,10 +414,16 @@ export const dur = (s?: number | string) => {
 
 /** 非 m3u8 媒体（mp4 等）走 /seg 原样流式透传 */
 export function directMedia(url: string): string {
-  return url && mediaProxyBase ? `${mediaProxyBase}/seg?u=${encodeURIComponent(url)}` : "";
+  const norm = normalizeExternalMediaUrl(url);
+  if (!norm) return "";
+  if (isLocalMedia(norm) || norm.startsWith("blob:")) return norm;
+  return mediaProxyBase ? `${mediaProxyBase}/seg?u=${encodeURIComponent(norm)}` : "";
 }
 
-/** 按扩展名选择代理方式：m3u8 → 播放列表改写；其它 → 原样透传 */
+/** 按扩展名/常见 HLS 查询特征选择代理方式：m3u8 → 播放列表改写；其它 → 原样透传 */
 export function mediaUrl(url: string): string {
-  return /\.m3u8(?:$|[?#])/i.test(url) ? playlist(url) : directMedia(url);
+  const norm = normalizeExternalMediaUrl(url);
+  if (!norm) return "";
+  if (isLocalMedia(norm) || norm.startsWith("blob:")) return norm;
+  return /\.m3u8(?:$|[?#&])/i.test(norm) ? playlist(norm) : directMedia(norm);
 }

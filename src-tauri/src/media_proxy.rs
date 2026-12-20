@@ -224,13 +224,19 @@ async fn run_accept_loop_with_limit(
     max_connections: usize,
 ) {
     let conn_limit = std::sync::Arc::new(tokio::sync::Semaphore::new(max_connections));
+    let reject_limit = std::sync::Arc::new(tokio::sync::Semaphore::new(max_connections.clamp(1, 16)));
     loop {
         match listener.accept().await {
             Ok((stream, _addr)) => {
                 let permit = match conn_limit.clone().try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(tokio::sync::TryAcquireError::NoPermits) => {
+                        let Ok(reject_permit) = reject_limit.clone().try_acquire_owned() else {
+                            drop(stream);
+                            continue;
+                        };
                         tokio::spawn(async move {
+                            let _reject_permit = reject_permit;
                             use tokio::io::AsyncWriteExt;
                             let mut stream = stream;
                             let _ = tokio::time::timeout(
@@ -440,9 +446,15 @@ async fn handle_http_request<B>(
         .map(str::to_string);
 
     if crate::playback_log::enabled() {
-        let resource = url::form_urlencoded::parse(query.as_bytes())
-            .find(|(key, _)| key == "u")
-            .map(|(_, value)| crate::playback_log::resource_id(&value));
+        let resource = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("u="))
+            .map(|raw| {
+                percent_encoding::percent_decode_str(raw)
+                    .decode_utf8_lossy()
+                    .into_owned()
+            })
+            .map(|value| crate::playback_log::resource_id(&value));
         let route_label = match route {
             "/hls" => "playlist",
             "/seg" => "segment_or_key",

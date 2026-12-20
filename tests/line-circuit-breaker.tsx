@@ -1,4 +1,4 @@
-import React, { act } from "react";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { api, type LineFailoverResult, type LineState } from "../src/api";
 import { AppProvider, applyLineChangedEvent, useStore } from "../src/store";

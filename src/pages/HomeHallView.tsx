@@ -85,6 +85,11 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
   const loadKeyRef = useRef(loadKey);
   loadKeyRef.current = loadKey;
   const categoryReqRef = useRef(0);
+  const shuffleReqRef = useRef(0);
+  const loadMoreReqRef = useRef(0);
+  const discoverWriteSeqRef = useRef(0);
+  const shuffleBusyRef = useRef(false);
+  const loadMoreBusyRef = useRef(false);
   const hallInitSeqRef = useRef(0);
 
   const latestWatch = history.length > 0 ? history[0] : null;
@@ -164,8 +169,15 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
     lastLoadKeyRef.current = loadKey;
     if (!isInitial) {
       categoryReqRef.current++;
+      shuffleReqRef.current++;
+      loadMoreReqRef.current++;
+      discoverWriteSeqRef.current++;
+      shuffleBusyRef.current = false;
+      loadMoreBusyRef.current = false;
       setActiveCategory("all");
       setCategoryLoading(false);
+      setRefreshing(false);
+      setLoadingDiscover(false);
       setHotVideos([]);
       setDiscoverVideos([]);
       setLastWatchedDetail(null);
@@ -178,56 +190,69 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
 
   const handleSelectCategory = useCallback(async (chip: ChipItem) => {
     if (activeCategory === chip.id && chip.id !== "all") return;
+    const reqId = ++categoryReqRef.current;
+    shuffleReqRef.current++;
+    loadMoreReqRef.current++;
+    const writeSeq = ++discoverWriteSeqRef.current;
+    const startKey = loadKeyRef.current;
+    shuffleBusyRef.current = false;
+    loadMoreBusyRef.current = false;
+    setRefreshing(false);
+    setLoadingDiscover(false);
     setActiveCategory(chip.id);
     setCategoryLoading(true);
     setDiscoverHasMore(true);
     setDiscoverMoreErr(false);
-    const reqId = ++categoryReqRef.current;
     try {
       if (chip.id === "all") {
         const randomStart = Math.floor(Math.random() * 25) + 1;
         const res = await fetchFeedPage(randomStart, 12, { lineKey });
-        if (reqId === categoryReqRef.current) {
+        if (reqId === categoryReqRef.current && writeSeq === discoverWriteSeqRef.current && loadKeyRef.current === startKey) {
           setDiscoverVideos(res?.items || []);
           setDiscoverPage(randomStart);
         }
       } else if (chip.type === "channel") {
         const res = await fetchCategoryPage(chip.id, 1, 12, { lineKey });
-        if (reqId === categoryReqRef.current) {
+        if (reqId === categoryReqRef.current && writeSeq === discoverWriteSeqRef.current && loadKeyRef.current === startKey) {
           setDiscoverVideos(res?.items || []);
           setDiscoverPage(1);
         }
       } else if (chip.type === "search") {
         const tag = chip.tag || chip.label || "短剧";
         const res = await fetchSearchPage(tag, 1, 12, { lineKey });
-        if (reqId === categoryReqRef.current) {
+        if (reqId === categoryReqRef.current && writeSeq === discoverWriteSeqRef.current && loadKeyRef.current === startKey) {
           setDiscoverVideos(res?.items || []);
           setDiscoverPage(1);
         }
       }
     } catch (e) {
-      if (reqId === categoryReqRef.current) {
+      if (reqId === categoryReqRef.current && writeSeq === discoverWriteSeqRef.current && loadKeyRef.current === startKey) {
         setDiscoverVideos([]);
         useStore.getState().toast((e as Error).message || "分类加载失败，请重试", "info");
       }
     } finally {
-      if (reqId === categoryReqRef.current) {
+      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
         setCategoryLoading(false);
       }
     }
   }, [activeCategory, lineKey]);
 
   const handleShuffleDiscover = useCallback(async () => {
-    if (refreshing || categoryLoading) return;
-    const reqId = ++categoryReqRef.current;
+    if (shuffleBusyRef.current || categoryLoading) return;
+    shuffleBusyRef.current = true;
+    const reqId = ++shuffleReqRef.current;
+    loadMoreReqRef.current++;
+    const writeSeq = ++discoverWriteSeqRef.current;
     const startKey = loadKeyRef.current;
+    loadMoreBusyRef.current = false;
+    setLoadingDiscover(false);
     setRefreshing(true);
     try {
       const chip = CATEGORY_CHIPS.find((c) => c.id === activeCategory);
       if (!chip || chip.id === "all") {
         const randomPage = Math.floor(Math.random() * 60) + 1;
         const res = await fetchFeedPage(randomPage, 12, { force: true, lineKey });
-        if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
+        if (reqId !== shuffleReqRef.current || writeSeq !== discoverWriteSeqRef.current || loadKeyRef.current !== startKey) return;
         if (res?.items?.length) {
           setDiscoverVideos(res.items);
           setDiscoverPage(randomPage);
@@ -238,7 +263,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
       } else if (chip.type === "channel") {
         const randomPage = Math.floor(Math.random() * 8) + 1;
         const res = await fetchCategoryPage(chip.id, randomPage, 12, { force: true, lineKey });
-        if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
+        if (reqId !== shuffleReqRef.current || writeSeq !== discoverWriteSeqRef.current || loadKeyRef.current !== startKey) return;
         if (res?.items?.length) {
           setDiscoverVideos(res.items);
           setDiscoverPage(randomPage);
@@ -250,7 +275,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         const tag = chip.tag || chip.label || "短剧";
         const randomPage = Math.floor(Math.random() * 6) + 1;
         const res = await fetchSearchPage(tag, randomPage, 12, { force: true, lineKey });
-        if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
+        if (reqId !== shuffleReqRef.current || writeSeq !== discoverWriteSeqRef.current || loadKeyRef.current !== startKey) return;
         if (res?.items?.length) {
           setDiscoverVideos(res.items);
           setDiscoverPage(randomPage);
@@ -260,19 +285,22 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         }
       }
     } catch (e) {
-      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+      if (reqId === shuffleReqRef.current && writeSeq === discoverWriteSeqRef.current && loadKeyRef.current === startKey) {
         toast((e as Error).message || "刷新失败", "info");
       }
     } finally {
-      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+      if (reqId === shuffleReqRef.current) {
+        shuffleBusyRef.current = false;
         setRefreshing(false);
       }
     }
-  }, [activeCategory, categoryLoading, lineKey, refreshing, toast]);
+  }, [activeCategory, categoryLoading, lineKey, toast]);
 
   const handleLoadMoreDiscover = useCallback(async () => {
-    if (loadingDiscover || categoryLoading || !discoverHasMore) return;
-    const reqId = categoryReqRef.current;
+    if (loadMoreBusyRef.current || shuffleBusyRef.current || categoryLoading || !discoverHasMore) return;
+    loadMoreBusyRef.current = true;
+    const reqId = ++loadMoreReqRef.current;
+    const writeSeq = discoverWriteSeqRef.current;
     const startKey = loadKeyRef.current;
     setLoadingDiscover(true);
     setDiscoverMoreErr(false);
@@ -291,7 +319,7 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         const res = await fetchSearchPage(tag, nextPage, 12, { lineKey });
         list = res?.items || [];
       }
-      if (reqId !== categoryReqRef.current || loadKeyRef.current !== startKey) return;
+      if (reqId !== loadMoreReqRef.current || writeSeq !== discoverWriteSeqRef.current || loadKeyRef.current !== startKey) return;
       if (list.length) {
         setDiscoverVideos((prev) => {
           const seen = new Set(prev.map((x) => x.id));
@@ -302,15 +330,16 @@ export default function HomeHallView({ wide = false }: { active: boolean; bottom
         setDiscoverHasMore(false);
       }
     } catch {
-      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+      if (reqId === loadMoreReqRef.current && writeSeq === discoverWriteSeqRef.current && loadKeyRef.current === startKey) {
         setDiscoverMoreErr(true);
       }
     } finally {
-      if (reqId === categoryReqRef.current && loadKeyRef.current === startKey) {
+      if (reqId === loadMoreReqRef.current) {
+        loadMoreBusyRef.current = false;
         setLoadingDiscover(false);
       }
     }
-  }, [activeCategory, categoryLoading, discoverHasMore, discoverPage, lineKey, loadingDiscover]);
+  }, [activeCategory, categoryLoading, discoverHasMore, discoverPage, lineKey]);
 
   const allCardIds = useMemo(() => {
     return Array.from(new Set([...discoverVideos.map((x) => x.id), ...hotVideos.map((x) => x.id)]));

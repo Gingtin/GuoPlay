@@ -97,7 +97,7 @@ export default function Profile({ wide }: { wide: boolean }) {
   const {
     user, setLoginOpen, logout, history, favs, getProgress,
     removeFav, removeHistory, clearHistory, push, lineBase, toast,
-    sourceProfileReady, sourceConfigured, sourceProfile, activeSpaceId, restPoolAvailable,
+    sourceProfileReady, sourceEpoch, sourceConfigured, sourceProfile, activeSpaceId, restPoolAvailable,
   } = useStore(
     useShallow((s) => ({
       user: s.user,
@@ -113,6 +113,7 @@ export default function Profile({ wide }: { wide: boolean }) {
       lineBase: s.lineBase,
       toast: s.toast,
       sourceProfileReady: s.sourceProfileReady,
+      sourceEpoch: s.sourceEpoch,
       sourceConfigured: s.sourceConfigured,
       sourceProfile: s.sourceProfile,
       activeSpaceId: s.activeSpaceId,
@@ -143,7 +144,7 @@ export default function Profile({ wide }: { wide: boolean }) {
   useEffect(() => {
     detailMapRef.current = {};
     setDetailMap({});
-  }, [lineKey]);
+  }, [lineKey, sourceEpoch, activeSpaceId]);
 
   useEffect(() => {
     let alive = true;

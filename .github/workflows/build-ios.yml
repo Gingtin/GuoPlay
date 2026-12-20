@@ -14,6 +14,7 @@ jobs:
   ios:
     name: iOS Build (IPA)
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM || 'UNSIGNED00' }}
     steps:

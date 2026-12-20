@@ -1,16 +1,11 @@
 import { z } from "zod";
 import type {
-  Author,
-  Comment,
-  CommentPage,
   Detail,
   Episode,
   Paged,
-  Pagination,
   PlayInfo,
   Post,
   RankItem,
-  User,
   VideoCard,
 } from "./types";
 
@@ -22,20 +17,104 @@ export const safeNumber = (defaultVal = 0) =>
   z.preprocess((val) => {
     if (val === null || val === undefined || val === "") return defaultVal;
     const num = Number(val);
-    return Number.isNaN(num) ? defaultVal : num;
+    return Number.isFinite(num) ? num : defaultVal;
   }, z.number().default(defaultVal));
 
 export const safeOptionalNumber = () =>
   z.preprocess((val) => {
     if (val === null || val === undefined || val === "") return undefined;
     const num = Number(val);
-    return Number.isNaN(num) ? undefined : num;
+    return Number.isFinite(num) ? num : undefined;
   }, z.number().optional());
+
+const safeString = (defaultVal = "") =>
+  z.preprocess((val) => (typeof val === "string" ? val : defaultVal), z.string().default(defaultVal));
+
+const safeOptionalString = () =>
+  z.preprocess((val) => (typeof val === "string" ? val : undefined), z.string().optional());
+
+const safeBoolean = (defaultVal = false) =>
+  z.preprocess((val) => {
+    if (typeof val === "boolean") return val;
+    if (val === 1 || val === "1" || val === "true") return true;
+    if (val === 0 || val === "0" || val === "false" || val === null || val === undefined || val === "") return false;
+    return defaultVal;
+  }, z.boolean().default(defaultVal));
+
+const safeStringArray = () =>
+  z.preprocess((val) => {
+    if (!Array.isArray(val)) return [];
+    const out: string[] = [];
+    for (const item of val) {
+      if (typeof item === "string") {
+        const s = item.trim();
+        if (s) out.push(s);
+      } else if (item && typeof item === "object" && "name" in item && typeof (item as { name: unknown }).name === "string") {
+        const s = (item as { name: string }).name.trim();
+        if (s) out.push(s);
+      }
+    }
+    return out;
+  }, z.array(z.string()).catch([]));
+
+function parseResilientArray<T>(raw: unknown, schema: z.ZodType<T>): T[] {
+  if (!Array.isArray(raw)) return [];
+  const out: T[] = [];
+  for (const item of raw) {
+    const res = schema.safeParse(item);
+    if (res.success) out.push(res.data);
+  }
+  return out;
+}
+
+function normalizeCardAliases(raw: unknown): unknown {
+  const r = asRecord(raw);
+  if (!r) return raw;
+  return {
+    ...r,
+    id: r.id ?? r.vod_id ?? r.video_id,
+    title: r.title ?? r.vod_name ?? r.name,
+    cover: r.cover ?? r.vod_pic ?? r.pic ?? r.poster,
+    description: r.description ?? r.vod_content ?? r.desc,
+  };
+}
+
+function normalizePagedRaw(data: unknown): { items: unknown[]; pagination: unknown } {
+  if (Array.isArray(data)) {
+    return { items: data, pagination: { page: 1, pages: 1, size: data.length || 20, total: data.length } };
+  }
+  const r = asRecord(data);
+  if (!r) return { items: [], pagination: undefined };
+  const items = Array.isArray(r.items)
+    ? r.items
+    : Array.isArray(r.list)
+      ? r.list
+      : Array.isArray(r.records)
+        ? r.records
+        : [];
+  return { items, pagination: r.pagination };
+}
+
+function normalizePlayAliases(raw: unknown): unknown {
+  const r = asRecord(raw);
+  if (!r) return raw;
+  const streams = asRecord(r.streams);
+  const pickUrl = (...vals: unknown[]) => vals.find((v) => typeof v === "string" && v.trim().length > 0);
+  const mainUrl = pickUrl(r.video_url, streams?.main, r.play_url, r.hls_url, r.url, r.src, streams?.preview);
+  return {
+    ...r,
+    video_url: typeof mainUrl === "string" ? mainUrl.trim() : "",
+    video_url_hevc: (() => {
+      const h = pickUrl(r.video_url_hevc, streams?.hevc);
+      return typeof h === "string" ? h.trim() : undefined;
+    })(),
+  };
+}
 
 export const authorSchema = z.object({
   id: safeNumber(0),
-  name: z.string().default(""),
-  avatar: z.string().optional(),
+  name: safeString(""),
+  avatar: safeOptionalString(),
   followers: safeOptionalNumber(),
 });
 
@@ -48,24 +127,24 @@ export const paginationSchema = z.object({
 
 export const videoCardSchema = z.object({
   id: safeNumber(0),
-  title: z.string().default(""),
-  cover: z.string().default(""),
-  description: z.string().optional(),
-  tags: z.array(z.string()).catch([]),
+  title: safeString(""),
+  cover: safeString(""),
+  description: safeOptionalString(),
+  tags: safeStringArray(),
   score: safeNumber(0),
   episode_count: safeNumber(0),
   total_episodes: safeNumber(0),
-  duration: z.string().optional(),
+  duration: safeOptionalString(),
   hot: safeNumber(0),
   like_count: safeNumber(0),
   collect_count: safeNumber(0),
   comment_count: safeNumber(0),
-  is_finished: z.boolean().default(false),
+  is_finished: safeBoolean(false),
   is_original: safeNumber(0),
-  created_at: z.string().optional(),
+  created_at: safeOptionalString(),
   last_ep_at: safeOptionalNumber(),
   new_at: safeOptionalNumber(),
-  author: authorSchema.optional(),
+  author: z.preprocess((v) => (v === null ? undefined : v), authorSchema.optional()),
 });
 
 export const pagedVideoCardsSchema = z.object({
@@ -75,106 +154,127 @@ export const pagedVideoCardsSchema = z.object({
 
 export const episodeSchema = z.object({
   ep_num: safeNumber(1),
-  title: z.string().default(""),
+  title: safeString(""),
   duration: safeNumber(0),
   status: safeNumber(1),
 });
 
 export const detailSchema = z.object({
   id: safeNumber(0),
-  title: z.string().default(""),
-  description: z.string().default(""),
-  cover: z.string().default(""),
-  tags: z.array(z.string()).catch([]),
-  tag_links: z.array(z.object({ name: z.string(), url: z.string() })).optional(),
+  title: safeString(""),
+  description: safeString(""),
+  cover: safeString(""),
+  tags: safeStringArray(),
+  tag_links: z.preprocess((v) => (Array.isArray(v) ? v : undefined), z.array(z.object({ name: safeString(""), url: safeString("") })).optional()),
   score: safeNumber(0),
   episode_count: safeNumber(0),
   total_episodes: safeNumber(0),
-  episodes: z.array(episodeSchema).catch([]),
-  counts: z.object({
-    collect: safeNumber(0),
-    comment: safeNumber(0),
-    hot: safeNumber(0),
-    like: safeNumber(0),
-  }).default({ collect: 0, comment: 0, hot: 0, like: 0 }),
-  author: authorSchema.extend({
-    is_following: z.boolean().optional(),
-    following: safeOptionalNumber(),
-    like_count: safeOptionalNumber(),
-  }).default({ id: 0, name: "" }),
-  interaction: z.object({
-    collected: z.boolean().default(false),
-    liked: z.boolean().default(false),
-    liked_ep: safeOptionalNumber(),
-  }).optional(),
-  video_url: z.string().optional(),
-  video_url_hevc: z.string().optional(),
-  is_finished: z.boolean().default(false),
+  episodes: z.preprocess((v) => parseResilientArray(v, episodeSchema), z.array(episodeSchema).catch([])),
+  counts: z.preprocess(
+    (v) => (asRecord(v) ? v : { collect: 0, comment: 0, hot: 0, like: 0 }),
+    z.object({
+      collect: safeNumber(0),
+      comment: safeNumber(0),
+      hot: safeNumber(0),
+      like: safeNumber(0),
+    }),
+  ),
+  author: z.preprocess(
+    (v) => (asRecord(v) ? v : { id: 0, name: "" }),
+    authorSchema.extend({
+      is_following: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+      following: safeOptionalNumber(),
+      like_count: safeOptionalNumber(),
+    }),
+  ),
+  interaction: z.preprocess(
+    (v) => (asRecord(v) ? v : undefined),
+    z.object({
+      collected: safeBoolean(false),
+      liked: safeBoolean(false),
+      liked_ep: safeOptionalNumber(),
+    }).optional(),
+  ),
+  video_url: safeOptionalString(),
+  video_url_hevc: safeOptionalString(),
+  is_finished: safeBoolean(false),
   is_original: safeNumber(0),
   video_type: safeOptionalNumber(),
   duration: safeOptionalNumber(),
-  created_at: z.string().optional(),
+  created_at: safeOptionalString(),
 });
 
 export const playInfoSchema = z.object({
   id: safeNumber(0),
   ep_num: safeNumber(1),
   duration: safeNumber(0),
-  title: z.string().default(""),
-  video_url: z.string().default(""),
-  video_url_hevc: z.string().optional(),
-  streams: z.object({
-    main: z.string().optional(),
-    hevc: z.string().optional(),
-    preview: z.string().optional(),
-  }).optional(),
+  title: safeString(""),
+  video_url: safeString(""),
+  video_url_hevc: safeOptionalString(),
+  streams: z.preprocess(
+    (v) => (asRecord(v) ? v : undefined),
+    z.object({
+      main: safeOptionalString(),
+      hevc: safeOptionalString(),
+      preview: safeOptionalString(),
+    }).optional(),
+  ),
 });
 
 export const rankItemSchema = z.object({
   rank: safeNumber(0),
   video_id: safeNumber(0),
-  title: z.string().default(""),
-  cover: z.string().default(""),
-  tags: z.array(z.string()).catch([]),
+  title: safeString(""),
+  cover: safeString(""),
+  tags: safeStringArray(),
   score: safeNumber(0),
-  cate_name: z.string().default(""),
+  cate_name: safeString(""),
   episode_count: safeNumber(0),
-  is_finished: z.boolean().default(false),
-  metric_label: z.string().default(""),
+  is_finished: safeBoolean(false),
+  metric_label: safeString(""),
   metric_value: safeNumber(0),
-  metrics: z.object({
-    collect: safeNumber(0),
-    comment: safeNumber(0),
-    like: safeNumber(0),
-    play: safeNumber(0),
-  }).default({ collect: 0, comment: 0, like: 0, play: 0 }),
+  metrics: z.preprocess(
+    (v) => (asRecord(v) ? v : { collect: 0, comment: 0, like: 0, play: 0 }),
+    z.object({
+      collect: safeNumber(0),
+      comment: safeNumber(0),
+      like: safeNumber(0),
+      play: safeNumber(0),
+    }),
+  ),
 });
 
 export const postSchema = z.object({
   id: safeNumber(0),
-  title: z.string().default(""),
-  desc: z.string().optional(),
-  content: z.string().optional(),
-  cover: z.string().default(""),
-  tags: z.array(z.string()).catch([]),
+  title: safeString(""),
+  desc: safeOptionalString(),
+  content: safeOptionalString(),
+  cover: safeString(""),
+  tags: safeStringArray(),
   hot: safeNumber(0),
-  video_url: z.string().optional(),
+  video_url: safeOptionalString(),
   video_id: safeOptionalNumber(),
-  author: z.object({
-    id: safeNumber(0),
-    name: z.string().default(""),
-    avatar: z.string().optional(),
-    is_following: z.boolean().optional(),
-  }).optional(),
-  counts: z.object({
-    like: safeNumber(0),
-    comment: safeNumber(0),
-    collect: safeNumber(0),
-    share: safeOptionalNumber(),
-    hot: safeOptionalNumber(),
-  }).optional(),
-  created_at: z.string().optional(),
-  publish_time: z.string().optional(),
+  author: z.preprocess(
+    (v) => (asRecord(v) ? v : undefined),
+    z.object({
+      id: safeNumber(0),
+      name: safeString(""),
+      avatar: safeOptionalString(),
+      is_following: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+    }).optional(),
+  ),
+  counts: z.preprocess(
+    (v) => (asRecord(v) ? v : undefined),
+    z.object({
+      like: safeNumber(0),
+      comment: safeNumber(0),
+      collect: safeNumber(0),
+      share: safeOptionalNumber(),
+      hot: safeOptionalNumber(),
+    }).optional(),
+  ),
+  created_at: safeOptionalString(),
+  publish_time: safeOptionalString(),
 }).transform((p) => ({
   ...p,
   hot: p.hot > 0 ? p.hot : (p.counts?.hot ?? 0),
@@ -217,13 +317,18 @@ function asStrArray(v: unknown): string[] {
 
 /** 边界校验与清洗助手函数（安全兜底防崩溃） */
 export function sanitizeVideoCards(data: unknown): Paged<VideoCard> {
-  const parsed = pagedVideoCardsSchema.safeParse(data);
-  if (parsed.success) return parsed.data as Paged<VideoCard>;
-  return { items: [], pagination: { page: 1, pages: 1, size: 20, total: 0 } };
+  const { items, pagination } = normalizePagedRaw(data);
+  const parsedItems = parseResilientArray(items.map(normalizeCardAliases), videoCardSchema) as VideoCard[];
+  const pag = paginationSchema.safeParse(asRecord(pagination) ? pagination : {});
+  return {
+    items: parsedItems,
+    pagination: pag.success ? pag.data : { page: 1, pages: 1, size: 20, total: parsedItems.length },
+  };
 }
 
 export function sanitizeDetail(data: unknown): Detail {
-  const parsed = detailSchema.safeParse(data);
+  const normalized = normalizeCardAliases(data);
+  const parsed = detailSchema.safeParse(normalized);
   if (parsed.success) return parsed.data as Detail;
   console.warn("sanitizeDetail parse fallback:", parsed.error, data);
   const d = asRecord(data);
@@ -338,27 +443,47 @@ export function sanitizePost(data: unknown): Post {
 }
 
 export function sanitizePlayInfo(data: unknown): PlayInfo {
-  const parsed = playInfoSchema.safeParse(data);
+  const normalized = normalizePlayAliases(data);
+  const parsed = playInfoSchema.safeParse(normalized);
   if (parsed.success) return parsed.data as PlayInfo;
   console.warn("sanitizePlayInfo parse fallback:", parsed.error, data);
-  if (typeof data === "object" && data !== null) {
-    const d = data as Record<string, unknown>;
+  const d = asRecord(normalized);
+  if (d) {
+    const streamsRaw = asRecord(d.streams);
     return {
-      id: Number(d.id) || 0,
-      ep_num: Number(d.ep_num) || 1,
-      duration: Number(d.duration) || 0,
-      title: typeof d.title === "string" ? d.title : "",
-      video_url: typeof d.video_url === "string" ? d.video_url : "",
-      video_url_hevc: typeof d.video_url_hevc === "string" ? d.video_url_hevc : undefined,
-      streams: typeof d.streams === "object" && d.streams !== null ? (d.streams as any) : undefined,
+      id: asNum(d.id, 0),
+      ep_num: asNum(d.ep_num, 1),
+      duration: asNum(d.duration, 0),
+      title: asStr(d.title),
+      video_url: asStr(d.video_url),
+      video_url_hevc: asOptStr(d.video_url_hevc),
+      streams: streamsRaw
+        ? {
+            main: asOptStr(streamsRaw.main),
+            hevc: asOptStr(streamsRaw.hevc),
+            preview: asOptStr(streamsRaw.preview),
+          }
+        : undefined,
     };
   }
   return { id: 0, ep_num: 1, duration: 0, title: "", video_url: "" };
 }
 
 export function sanitizeRankItems(data: unknown): RankItem[] {
-  const schema = z.array(rankItemSchema).catch([]);
-  return schema.parse(data) as RankItem[];
+  const list = Array.isArray(data) ? data : normalizePagedRaw(data).items;
+  return parseResilientArray(
+    list.map((raw) => {
+      const r = asRecord(raw);
+      if (!r) return raw;
+      return {
+        ...r,
+        video_id: r.video_id ?? r.vod_id ?? r.id,
+        title: r.title ?? r.vod_name ?? r.name,
+        cover: r.cover ?? r.vod_pic ?? r.pic ?? r.poster,
+      };
+    }),
+    rankItemSchema,
+  ) as RankItem[];
 }
 
 const MAX_POST_HOT_CACHE = 500;
@@ -383,7 +508,11 @@ export function getRememberedPostHot(lineKey: string, id: number, spaceId = "def
 }
 
 export function sanitizePosts(data: unknown): Paged<Post> {
-  const parsed = pagedPostsSchema.safeParse(data);
-  if (parsed.success) return parsed.data as Paged<Post>;
-  return { items: [], pagination: { page: 1, pages: 1, size: 20, total: 0 } };
+  const { items, pagination } = normalizePagedRaw(data);
+  const parsedItems = parseResilientArray(items.map(normalizeCardAliases), postSchema) as Post[];
+  const pag = paginationSchema.safeParse(asRecord(pagination) ? pagination : {});
+  return {
+    items: parsedItems,
+    pagination: pag.success ? pag.data : { page: 1, pages: 1, size: 20, total: parsedItems.length },
+  };
 }

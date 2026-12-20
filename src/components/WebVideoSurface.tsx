@@ -53,11 +53,17 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
 ) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<HlsType | null>(null);
-  const recoverCountRef = useRef(0);
-  const recoverTimerRef = useRef<number | null>(null);
+  const networkRecoverCountRef = useRef(0);
+  const mediaRecoverCountRef = useRef(0);
+  const networkRecoverTimerRef = useRef<number | null>(null);
+  const mediaRecoverTimerRef = useRef<number | null>(null);
   const seekResumeTimerRef = useRef<number | null>(null);
   const seekResumeHandlerRef = useRef<(() => void) | null>(null);
   const lastMediaRecoverRef = useRef(0);
+  const nonFatalRecoverAtRef = useRef(0);
+  const fatalHlsRef = useRef(false);
+  const forceHlsForSrcRef = useRef<string | null>(null);
+  const probingHlsRef = useRef<string | null>(null);
   const reloadStartTimeRef = useRef<number | null>(null);
   const lastSizeRef = useRef({ w: 0, h: 0 });
   const [ready, setReady] = useState(false);
@@ -219,14 +225,19 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     reload: () => {
       const v = videoRef.current;
       if (!v) return;
-      recoverCountRef.current = 0;
+      networkRecoverCountRef.current = 0;
+      mediaRecoverCountRef.current = 0;
       lastMediaRecoverRef.current = 0;
-      if (recoverTimerRef.current !== null) {
-        window.clearTimeout(recoverTimerRef.current);
-        recoverTimerRef.current = null;
+      if (networkRecoverTimerRef.current !== null) {
+        window.clearTimeout(networkRecoverTimerRef.current);
+        networkRecoverTimerRef.current = null;
+      }
+      if (mediaRecoverTimerRef.current !== null) {
+        window.clearTimeout(mediaRecoverTimerRef.current);
+        mediaRecoverTimerRef.current = null;
       }
       const cur = v.currentTime || 0;
-      if (hlsRef.current) {
+      if (hlsRef.current && !fatalHlsRef.current && hlsRef.current.levels.length > 0) {
         try {
           hlsRef.current.startLoad(cur);
           activityRef.current.play("reload");
@@ -237,16 +248,15 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
       const proxied = isLocalMedia(curSrc);
       const url = proxied ? curSrc : mediaUrl(curSrc);
       if (!url) return;
-      const shouldUseHls = isPlaylistUrl(url) || !isSegmentUrl(url);
-      if (shouldUseHls) {
+      const shouldUseHls =
+        forceHlsForSrcRef.current === curSrc || isPlaylistUrl(url) || !isSegmentUrl(url);
+      if (shouldUseHls || hlsRef.current) {
         reloadStartTimeRef.current = cur > 0 ? cur : null;
         setReloadSeq((n) => n + 1);
         return;
       }
+      reloadStartTimeRef.current = cur > 0 ? cur : null;
       v.load();
-      if (cur > 0) {
-        try { v.currentTime = cur; } catch { /* ignore */ }
-      }
       activityRef.current.play("reload");
     },
   }), []);
@@ -256,12 +266,19 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     if (!video || !src) return;
 
     setReady(false);
-    recoverCountRef.current = 0;
+    networkRecoverCountRef.current = 0;
+    mediaRecoverCountRef.current = 0;
     lastMediaRecoverRef.current = 0;
+    nonFatalRecoverAtRef.current = 0;
+    fatalHlsRef.current = false;
     lastSizeRef.current = { w: 0, h: 0 };
-    if (recoverTimerRef.current !== null) {
-      window.clearTimeout(recoverTimerRef.current);
-      recoverTimerRef.current = null;
+    if (networkRecoverTimerRef.current !== null) {
+      window.clearTimeout(networkRecoverTimerRef.current);
+      networkRecoverTimerRef.current = null;
+    }
+    if (mediaRecoverTimerRef.current !== null) {
+      window.clearTimeout(mediaRecoverTimerRef.current);
+      mediaRecoverTimerRef.current = null;
     }
     cancelSeekResume();
     if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -270,7 +287,8 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     const url = proxied ? src : mediaUrl(src);
     if (!url) return;
     let cancelled = false;
-    const useHls = isPlaylistUrl(url) || !isSegmentUrl(url);
+    const useHls =
+      forceHlsForSrcRef.current === src || isPlaylistUrl(url) || !isSegmentUrl(url);
     const isIos = platform === "ios";
 
     const applySettings = () => {
@@ -326,6 +344,7 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
           hls.loadSource(url);
           hls.attachMedia(v);
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (cancelled || hlsRef.current !== hls) return;
             const startPos = reloadStartTimeRef.current;
             reloadStartTimeRef.current = null;
             const hiddenBlocked = typeof document !== "undefined" && document.hidden && !isInActivePip(v);
@@ -336,15 +355,17 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
             if (autoPlay || startPos !== null) activity.play("manifest_autoplay", true);
           });
           hls.on(Hls.Events.FRAG_LOADED, () => {
-            recoverCountRef.current = 0;
+            networkRecoverCountRef.current = 0;
           });
           hls.on(Hls.Events.FRAG_BUFFERED, () => {
-            recoverCountRef.current = 0;
+            networkRecoverCountRef.current = 0;
+            mediaRecoverCountRef.current = 0;
             setReady(true);
           });
           hls.on(Hls.Events.ERROR, (_e, data) => {
             if (!data.fatal) {
               if (
+                !cancelled &&
                 activity.isActive() &&
                 !(typeof document !== "undefined" && document.hidden && !isInActivePip(v)) && (
                   data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
@@ -352,9 +373,13 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
                   data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT
                 )
               ) {
-                try {
-                  hls.startLoad(v.currentTime || -1);
-                } catch { /* ignore */ }
+                const now = Date.now();
+                if (now - nonFatalRecoverAtRef.current >= 1500) {
+                  nonFatalRecoverAtRef.current = now;
+                  try {
+                    hls.startLoad(v.currentTime || -1);
+                  } catch { /* ignore */ }
+                }
               }
               return;
             }
@@ -362,12 +387,12 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
             if (!activity.isActive()) return;
 
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-              if (recoverCountRef.current < 4) {
-                recoverCountRef.current += 1;
-                const delay = 250 * recoverCountRef.current;
-                if (recoverTimerRef.current !== null) window.clearTimeout(recoverTimerRef.current);
-                recoverTimerRef.current = window.setTimeout(() => {
-                  recoverTimerRef.current = null;
+              if (networkRecoverCountRef.current < 4) {
+                networkRecoverCountRef.current += 1;
+                const delay = 250 * networkRecoverCountRef.current;
+                if (networkRecoverTimerRef.current !== null) window.clearTimeout(networkRecoverTimerRef.current);
+                networkRecoverTimerRef.current = window.setTimeout(() => {
+                  networkRecoverTimerRef.current = null;
                   if (!hlsRef.current || !activity.isActive()) return;
                   if (typeof document !== "undefined" && document.hidden && !isInActivePip(v)) return;
                   try {
@@ -377,14 +402,16 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
                 }, delay);
                 return;
               }
+              fatalHlsRef.current = true;
               try { hls.stopLoad(); } catch { /* ignore */ }
               onError?.(`${data.type}/${data.details}`);
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-              if (recoverCountRef.current < 4) {
+              if (mediaRecoverCountRef.current < 4) {
                 const runMediaRecover = () => {
+                  if (typeof document !== "undefined" && document.hidden && !isInActivePip(v)) return;
                   lastMediaRecoverRef.current = Date.now();
-                  recoverCountRef.current += 1;
-                  if (recoverCountRef.current === 2) hls.swapAudioCodec();
+                  mediaRecoverCountRef.current += 1;
+                  if (mediaRecoverCountRef.current === 2) hls.swapAudioCodec();
                   hls.recoverMediaError();
                   if (activity.isActive() && (!document.hidden || isInActivePip(v))) {
                     activity.play("media_recover", true);
@@ -392,23 +419,26 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
                 };
                 const elapsed = Date.now() - lastMediaRecoverRef.current;
                 if (elapsed >= 5000) {
-                  if (recoverTimerRef.current !== null) {
-                    window.clearTimeout(recoverTimerRef.current);
-                    recoverTimerRef.current = null;
+                  if (mediaRecoverTimerRef.current !== null) {
+                    window.clearTimeout(mediaRecoverTimerRef.current);
+                    mediaRecoverTimerRef.current = null;
                   }
                   try { runMediaRecover(); } catch { /* ignore */ }
-                } else if (recoverTimerRef.current === null) {
-                  recoverTimerRef.current = window.setTimeout(() => {
-                    recoverTimerRef.current = null;
+                } else if (mediaRecoverTimerRef.current === null) {
+                  mediaRecoverTimerRef.current = window.setTimeout(() => {
+                    mediaRecoverTimerRef.current = null;
                     if (!hlsRef.current || !activity.isActive()) return;
+                    if (typeof document !== "undefined" && document.hidden && !isInActivePip(v)) return;
                     try { runMediaRecover(); } catch { /* ignore */ }
                   }, 5000 - elapsed);
                 }
                 return;
               }
+              fatalHlsRef.current = true;
               try { hls.stopLoad(); } catch { /* ignore */ }
               onError?.(`${data.type}/${data.details}`);
             } else {
+              fatalHlsRef.current = true;
               try { hls.stopLoad(); } catch { /* ignore */ }
               onError?.(`${data.type}/${data.details}`);
               hls.destroy();
@@ -428,9 +458,13 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
     return () => {
       cancelled = true;
       trace("source.cleanup");
-      if (recoverTimerRef.current !== null) {
-        window.clearTimeout(recoverTimerRef.current);
-        recoverTimerRef.current = null;
+      if (networkRecoverTimerRef.current !== null) {
+        window.clearTimeout(networkRecoverTimerRef.current);
+        networkRecoverTimerRef.current = null;
+      }
+      if (mediaRecoverTimerRef.current !== null) {
+        window.clearTimeout(mediaRecoverTimerRef.current);
+        mediaRecoverTimerRef.current = null;
       }
       cancelSeekResume();
       if (hlsRef.current) {
@@ -519,7 +553,7 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
           if (lastSizeRef.current.w === 0 && v.videoWidth > 0) {
             reportSizeAndDuration(v);
           }
-          if (!loop && !nearEndFiredRef.current && activity.isActive() && v.duration > 5 && v.currentTime >= v.duration - 0.35) {
+          if (!loop && !nearEndFiredRef.current && activity.isActive() && !v.seeking && v.duration > 5 && v.currentTime >= v.duration - 0.15) {
             nearEndFiredRef.current = true;
             onEnded?.();
           }
@@ -527,22 +561,24 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
         onLoadedMetadata={(e) => {
           const v = e.target as HTMLVideoElement;
           reapply(v);
+          if (reloadStartTimeRef.current !== null) {
+            const target = reloadStartTimeRef.current;
+            reloadStartTimeRef.current = null;
+            if (target > 0 && Number.isFinite(v.duration) && v.duration > 0) {
+              try { v.currentTime = Math.min(target, Math.max(0, v.duration - 0.15)); } catch { /* ignore */ }
+            }
+          }
           reportSizeAndDuration(v);
         }}
         onPlay={() => { if (activity.isActive()) onPlaying?.(); }}
         onPause={() => onPause?.()}
-        onWaiting={(e) => {
-          const v = e.target as HTMLVideoElement;
-          if (!loop && !nearEndFiredRef.current && activity.isActive() && v.duration > 5 && v.currentTime >= v.duration - 1.5) {
-            nearEndFiredRef.current = true;
-            onEnded?.();
-            return;
-          }
+        onWaiting={() => {
           onWaiting?.();
         }}
         onPlaying={(e) => {
           setReady(true);
-          recoverCountRef.current = 0;
+          networkRecoverCountRef.current = 0;
+          mediaRecoverCountRef.current = 0;
           reportSizeAndDuration(e.target as HTMLVideoElement);
           if (activity.isActive()) onPlaying?.();
         }}
@@ -554,7 +590,35 @@ const WebVideoSurface = forwardRef<VideoHandle, Props>(function WebVideoSurface(
         }}
         onError={(e) => {
           const v = e.currentTarget;
-          if (!v.getAttribute("src") || hlsRef.current || !activity.isActive()) return;
+          const attrSrc = v.getAttribute("src") || "";
+          if (!attrSrc || hlsRef.current || !activity.isActive()) return;
+          // 无 .m3u8 扩展名的 HLS 流会先走 /seg；若原生 <video> 失败，轻量探测首块并自动切至 hls.js。
+          const curSrc = srcRef.current;
+          if (isSegmentUrl(attrSrc) && forceHlsForSrcRef.current !== curSrc && probingHlsRef.current !== curSrc) {
+            probingHlsRef.current = curSrc;
+            void fetch(attrSrc, { headers: { Range: "bytes=0-63" } })
+              .then(async (res) => {
+                const ctype = (res.headers.get("content-type") || "").toLowerCase();
+                const head = (await res.text().catch(() => "")).replace(/^\uFEFF+/, "").trimStart();
+                if (srcRef.current !== curSrc) return;
+                if (ctype.includes("mpegurl") || head.startsWith("#EXTM3U")) {
+                  forceHlsForSrcRef.current = curSrc;
+                  reloadStartTimeRef.current = v.currentTime > 0 ? v.currentTime : null;
+                  setReloadSeq((n) => n + 1);
+                  return;
+                }
+                onError?.(v.error?.message || "视频加载失败");
+              })
+              .catch(() => {
+                if (srcRef.current === curSrc) {
+                  onError?.(v.error?.message || "视频加载失败");
+                }
+              })
+              .finally(() => {
+                if (probingHlsRef.current === curSrc) probingHlsRef.current = null;
+              });
+            return;
+          }
           onError?.(v.error?.message || "视频加载失败");
         }}
         onEnded={() => {

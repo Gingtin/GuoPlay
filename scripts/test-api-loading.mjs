@@ -10,13 +10,30 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = join(root, "test-results", "api-loading", new Date().toISOString().replace(/[:.]/g, "-"));
 await mkdir(output, { recursive: true });
 const report = { transport: "local browser fixture; Tauri IPC mocked", passed: [], external: [] };
-let vite, browser, page;
+let vite, browser, page, deadline;
+async function withTimeout(promise, ms, label) {
+  let timer;
+  const target = Promise.resolve(promise);
+  target.catch(() => {});
+  try {
+    return await Promise.race([
+      target,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 try {
-  vite = await createServer({ root, server: { host: "127.0.0.1", port: 0, strictPort: false } });
+  const runPromise = (async () => {
+  vite = await createServer({ root, server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
   await vite.listen();
   const origin = vite.resolvedUrls.local[0];
   browser = await chromium.launch({ headless: true, executablePath: process.env.BROWSER_EXECUTABLE || undefined });
   page = await browser.newPage({ viewport: { width: 1100, height: 1200 } });
+  page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", route => {
@@ -75,14 +92,21 @@ try {
   assert.deepEqual(report.external, [], "No upstream traffic");
   await page.screenshot({ path: join(output, "final.png"), fullPage: true });
   console.log(JSON.stringify(report, null, 2));
+  })();
+  runPromise.catch(() => {});
+  await Promise.race([
+    runPromise,
+    new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("API loading checks timed out after 90000ms")), 90000); }),
+  ]);
 } catch (error) {
   report.error = String(error.stack || error);
-  await page?.screenshot({ path: join(output, "failure.png"), fullPage: true }).catch(() => {});
+  if (page) await withTimeout(page.screenshot({ path: join(output, "failure.png"), fullPage: true }), 5000, "screenshot").catch(() => {});
   console.error(report.error);
   process.exitCode = 1;
 } finally {
-  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
-  await browser?.close();
-  await vite?.close();
+  clearTimeout(deadline);
+  if (browser) await withTimeout(browser.close(), 5000, "browser.close").catch(() => {});
+  if (vite) await withTimeout(vite.close(), 5000, "vite.close").catch(() => {});
+  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2)).catch(() => {});
   console.log(`Artifacts: ${output}`);
 }

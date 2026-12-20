@@ -340,6 +340,11 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
             if (!media3ReadyRef.current) {
               media3ReadyRef.current = true;
               setReady(true);
+              if (media3PendingSeekRef.current !== null) {
+                const target = media3PendingSeekRef.current;
+                media3PendingSeekRef.current = null;
+                bridge.seek(target);
+              }
             }
             if (!media3PlayingReportedRef.current && t > prevT + 0.02 && activeRef.current) {
               media3PlayingReportedRef.current = true;
@@ -521,7 +526,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
     acceptNativeEventsRef.current = true;
     trace("source.load", { engine: "android-media3", auto_play: shouldAutoPlay, resource: mediaResource(src) });
     bridge.setFit(fitRef.current);
-    bridge.load(url, shouldAutoPlay, mutedRef.current, volumeRef.current > 0 ? volumeRef.current : 0.7, rateRef.current);
+    bridge.load(url, shouldAutoPlay, mutedRef.current, volumeRef.current, rateRef.current);
 
     return () => {
       if (seekSettleTimerRef.current !== null) {
@@ -543,7 +548,7 @@ const Media3Surface = forwardRef<VideoHandle, Props>(function Media3Surface(
   }, [fit, sessionActive]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { applyMuteState(muted); }, [muted]);
+  useEffect(() => { applyMuteState(muted); }, [muted, sessionActive]);
   useEffect(() => {
     if (sessionActive && isMedia3SessionOwner(ownerIdRef.current)) getMedia3Bridge()?.setVolume(volume);
   }, [volume, sessionActive]);

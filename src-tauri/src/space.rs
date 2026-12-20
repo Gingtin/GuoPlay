@@ -5,15 +5,57 @@ use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 
 const DEFAULT_SPACE: &str = "default";
 const PIN_ITERATIONS: u32 = 210_000;
+const PIN_FREE_ATTEMPTS: u32 = 5;
+const PIN_MAX_COOLDOWN_SECS: u64 = 60;
+
+#[derive(Default)]
+struct PinThrottle {
+    failures: u32,
+    locked_until: Option<Instant>,
+}
 
 static ACTIVE: Lazy<RwLock<String>> = Lazy::new(|| RwLock::new(DEFAULT_SPACE.to_string()));
 static ROOT: Lazy<RwLock<Option<PathBuf>>> = Lazy::new(|| RwLock::new(None));
+static PIN_THROTTLE: Lazy<Mutex<HashMap<String, PinThrottle>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn check_pin_throttle(space_id: &str) -> Result<(), String> {
+    let guard = PIN_THROTTLE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = guard.get(space_id) {
+        if let Some(until) = entry.locked_until {
+            let now = Instant::now();
+            if until > now {
+                let secs = (until - now).as_secs().saturating_add(1);
+                return Err(format!("密码错误次数过多，请 {secs} 秒后重试"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_pin_failure(space_id: &str) {
+    let mut guard = PIN_THROTTLE.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.entry(space_id.to_string()).or_default();
+    entry.failures = entry.failures.saturating_add(1);
+    if entry.failures >= PIN_FREE_ATTEMPTS {
+        let shift = (entry.failures - PIN_FREE_ATTEMPTS).min(6);
+        let secs = (1u64 << shift).min(PIN_MAX_COOLDOWN_SECS);
+        entry.locked_until = Some(Instant::now() + Duration::from_secs(secs));
+    }
+}
+
+fn record_pin_success(space_id: &str) {
+    let mut guard = PIN_THROTTLE.lock().unwrap_or_else(|e| e.into_inner());
+    guard.remove(space_id);
+}
 
 fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(|err| err.into_inner())
@@ -51,6 +93,10 @@ pub fn activate(space_id: &str) -> Result<(), String> {
 }
 
 pub fn reset_to_default() {
+    PIN_THROTTLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     let _ = activate(DEFAULT_SPACE);
 }
 
@@ -167,8 +213,13 @@ pub fn validate_switch(space_id: &str, pin: Option<&str>) -> Result<SpaceConfig,
         .find(|space| space.id == space_id)
         .cloned()
         .ok_or_else(|| "空间不存在".to_string())?;
-    if space.locked && !verify_pin_file(space_id, pin.unwrap_or_default()) {
-        return Err("空间密码错误或尚未设置".to_string());
+    if space.locked {
+        check_pin_throttle(space_id)?;
+        if !verify_pin_file(space_id, pin.unwrap_or_default()) {
+            record_pin_failure(space_id);
+            return Err("空间密码错误或尚未设置".to_string());
+        }
+        record_pin_success(space_id);
     }
     Ok(space)
 }
@@ -188,10 +239,13 @@ pub fn set_pin(space_id: &str, pin: &str, current_pin: Option<&str>) -> Result<(
         return Err("该空间未启用密码锁".to_string());
     }
     if pin_exists(space_id) {
+        check_pin_throttle(space_id)?;
         let supplied = current_pin.unwrap_or_default();
         if supplied.is_empty() || !verify_pin_file(space_id, supplied) {
+            record_pin_failure(space_id);
             return Err("当前空间密码错误".to_string());
         }
+        record_pin_success(space_id);
     }
     if !(4..=32).contains(&pin.chars().count())
         || !pin

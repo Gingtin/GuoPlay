@@ -165,36 +165,141 @@ impl StandardContentProvider {
         let response = net::standard_get(&url, &self.base_url, self.auth_header.as_deref()).await?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}"));
+            let err_body = net::read_bounded_text(response, 4096)
+                .await
+                .unwrap_or_default();
+            let detail = extract_error_detail(err_body.trim_start_matches('\u{feff}'));
+            return Err(match detail {
+                Some(msg) => format!("HTTP {status}: {msg}"),
+                None => format!("HTTP {status}"),
+            });
         }
         let text = net::read_bounded_text(response, 8 * 1024 * 1024).await?;
-        let value: Value = serde_json::from_str(&text).map_err(|_| "内容服务返回了无效 JSON".to_string())?;
-        if value.get("status").and_then(Value::as_i64) == Some(1) {
-            Ok(value.get("data").cloned().unwrap_or(Value::Null))
-        } else if value.get("status").is_some() {
-            Err(value
-                .get("msg")
-                .and_then(Value::as_str)
-                .filter(|msg| !msg.is_empty())
-                .unwrap_or("内容服务返回失败")
-                .to_string())
-        } else {
-            Ok(value)
+        let clean = text.trim_start_matches('\u{feff}');
+        let value: Value =
+            serde_json::from_str(clean).map_err(|_| "内容服务返回了无效 JSON".to_string())?;
+        unwrap_standard_envelope(value)
+    }
+}
+
+fn extract_error_detail(body: &str) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(body) {
+        for key in ["msg", "message", "error", "detail"] {
+            if let Some(s) = val.get(key).and_then(Value::as_str).map(str::trim) {
+                if !s.is_empty() {
+                    return Some(s.chars().take(120).collect());
+                }
+            }
         }
     }
+    None
+}
+
+fn is_success_status_field(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => matches!(n.as_i64(), Some(1 | 200)),
+        Value::Bool(b) => *b,
+        Value::String(s) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "1" | "200" | "ok" | "success" | "true"
+        ),
+        _ => false,
+    }
+}
+
+fn is_success_code_field(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => matches!(n.as_i64(), Some(0 | 200)),
+        Value::String(s) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "0" | "200" | "ok" | "success"
+        ),
+        _ => false,
+    }
+}
+
+fn unwrap_standard_envelope(value: Value) -> Result<Value, String> {
+    if let Some(status) = value.get("status") {
+        if is_success_status_field(status) {
+            return Ok(value.get("data").cloned().unwrap_or(Value::Null));
+        }
+        return Err(extract_error_msg(&value).unwrap_or_else(|| "内容服务返回失败".to_string()));
+    }
+    if let Some(code) = value.get("code") {
+        if is_success_code_field(code) && value.get("data").is_some() {
+            return Ok(value.get("data").cloned().unwrap_or(Value::Null));
+        }
+        if !is_success_code_field(code) {
+            return Err(extract_error_msg(&value).unwrap_or_else(|| "内容服务返回失败".to_string()));
+        }
+    }
+    if let Some(ok) = value.get("ok").and_then(Value::as_bool) {
+        if ok && value.get("data").is_some() {
+            return Ok(value.get("data").cloned().unwrap_or(Value::Null));
+        }
+        if !ok {
+            return Err(extract_error_msg(&value).unwrap_or_else(|| "内容服务返回失败".to_string()));
+        }
+    }
+    if value.get("items").is_none()
+        && value.get("list").is_none()
+        && value.get("records").is_none()
+        && value.get("video_url").is_none()
+        && value.get("streams").is_none()
+        && value.get("data").is_some_and(|d| d.is_object() || d.is_array())
+    {
+        return Ok(value.get("data").cloned().unwrap_or(Value::Null));
+    }
+    Ok(value)
+}
+
+fn extract_error_msg(value: &Value) -> Option<String> {
+    for key in ["msg", "message", "error", "detail"] {
+        if let Some(s) = value.get(key).and_then(Value::as_str).map(str::trim) {
+            if !s.is_empty() {
+                return Some(s.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn build_list_target(
+    template: &str,
+    page: u32,
+    size: u32,
+    keyword: Option<&str>,
+) -> (String, Vec<(String, String)>) {
+    let mut path = template.to_string();
+    let mut query = Vec::new();
+    if let Some(q) = keyword {
+        if path.contains("{q}") {
+            path = path.replace("{q}", &encode_category_path_segment(q));
+        } else {
+            query.push(("q".to_string(), q.to_string()));
+        }
+    }
+    if path.contains("{page}") {
+        path = path.replace("{page}", &page.to_string());
+    } else {
+        query.push(("page".to_string(), page.to_string()));
+    }
+    if path.contains("{size}") {
+        path = path.replace("{size}", &size.to_string());
+    } else {
+        query.push(("size".to_string(), size.to_string()));
+    }
+    (path, query)
 }
 
 #[async_trait]
 impl SourceProvider for StandardContentProvider {
     async fn feed(&self, page: u32, size: u32) -> Result<Value, String> {
-        self.get(
-            &self.endpoints.home,
-            &[
-                ("page".to_string(), page.to_string()),
-                ("size".to_string(), size.to_string()),
-            ],
-        )
-        .await
+        let (path, query) = build_list_target(&self.endpoints.home, page, size, None);
+        self.get(&path, &query).await
     }
 
     async fn category(&self, cate: &str, page: u32, size: u32) -> Result<Value, String> {
@@ -204,15 +309,9 @@ impl SourceProvider for StandardContentProvider {
             .as_deref()
             .ok_or_else(|| "当前标准内容服务未配置分类接口".to_string())?;
         let encoded = encode_category_path_segment(cate);
-        let path = template.replace("{cate}", &encoded);
-        self.get(
-            &path,
-            &[
-                ("page".to_string(), page.to_string()),
-                ("size".to_string(), size.to_string()),
-            ],
-        )
-        .await
+        let cat_path = template.replace("{cate}", &encoded);
+        let (path, query) = build_list_target(&cat_path, page, size, None);
+        self.get(&path, &query).await
     }
 
     async fn rank(&self, kind: &str) -> Result<Value, String> {
@@ -221,19 +320,13 @@ impl SourceProvider for StandardContentProvider {
             .rank
             .as_deref()
             .ok_or_else(|| "当前标准内容服务未配置排行榜接口".to_string())?;
-        self.get(&template.replace("{kind}", kind), &[]).await
+        let encoded = encode_category_path_segment(kind);
+        self.get(&template.replace("{kind}", &encoded), &[]).await
     }
 
     async fn search(&self, q: &str, page: u32, size: u32) -> Result<Value, String> {
-        self.get(
-            &self.endpoints.search,
-            &[
-                ("q".to_string(), q.to_string()),
-                ("page".to_string(), page.to_string()),
-                ("size".to_string(), size.to_string()),
-            ],
-        )
-        .await
+        let (path, query) = build_list_target(&self.endpoints.search, page, size, Some(q));
+        self.get(&path, &query).await
     }
 
     async fn detail(&self, id: i64) -> Result<Value, String> {
@@ -291,6 +384,23 @@ mod tests {
             build_play_target("/api/videos/{id}/ep/{ep}/play", 42, 3),
             ("/api/videos/42/ep/3/play".to_string(), Vec::new())
         );
+        assert_eq!(
+            build_list_target("/api/vod?ac=list", 2, 12, None),
+            (
+                "/api/vod?ac=list".to_string(),
+                vec![
+                    ("page".to_string(), "2".to_string()),
+                    ("size".to_string(), "12".to_string()),
+                ]
+            )
+        );
+        assert_eq!(
+            build_list_target("/api/search?wd={q}&pg={page}&limit={size}", 3, 20, Some("短剧 a")),
+            (
+                "/api/search?wd=%E7%9F%AD%E5%89%A7%20a&pg=3&limit=20".to_string(),
+                Vec::new()
+            )
+        );
     }
 
     #[tokio::test]
@@ -336,5 +446,23 @@ mod tests {
         )
         .await
         .is_err());
+    }
+
+    #[test]
+    fn unwraps_common_standard_response_envelopes() {
+        let ok_code = json!({ "code": 0, "data": { "items": [1] } });
+        assert_eq!(unwrap_standard_envelope(ok_code).unwrap(), json!({ "items": [1] }));
+
+        let ok_status_str = json!({ "status": "ok", "data": [1, 2] });
+        assert_eq!(unwrap_standard_envelope(ok_status_str).unwrap(), json!([1, 2]));
+
+        let ok_bool = json!({ "ok": true, "data": { "title": "hi" } });
+        assert_eq!(unwrap_standard_envelope(ok_bool).unwrap(), json!({ "title": "hi" }));
+
+        let bare_data = json!({ "data": { "items": [] } });
+        assert_eq!(unwrap_standard_envelope(bare_data).unwrap(), json!({ "items": [] }));
+
+        let fail_code = json!({ "code": 500, "message": "boom" });
+        assert_eq!(unwrap_standard_envelope(fail_code).unwrap_err(), "boom");
     }
 }

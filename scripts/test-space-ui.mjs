@@ -15,8 +15,24 @@ if (args.help) {
 }
 const output = await mkdtemp(join(tmpdir(), "guoplay-space-ui-"));
 const checks = [];
-let vite, browser;
+let vite, browser, deadline;
+async function withTimeout(promise, ms, label) {
+  let timer;
+  const target = Promise.resolve(promise);
+  target.catch(() => {});
+  try {
+    return await Promise.race([
+      target,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 try {
+  const runPromise = (async () => {
   vite = await createServer({ root, server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false }, logLevel: "error" });
   await vite.listen();
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
@@ -251,12 +267,19 @@ try {
   assert.deepEqual(errors, []);
   await writeFile(join(output, "report.json"), JSON.stringify({ passed: checks.length, failed: 0, checks, external: upstream, localFallbackRequests: external.length - upstream.length, pageErrors: errors }, null, 2) + "\n");
   console.log(`Space UI checks: ${checks.length} passed, 0 failed. Artifacts: ${output}`);
+  })();
+  runPromise.catch(() => {});
+  await Promise.race([
+    runPromise,
+    new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Space UI checks timed out after 120000ms")), 120000); }),
+  ]);
 } catch (error) {
-  await writeFile(join(output, "failure.txt"), String(error?.stack || error) + "\n");
+  await writeFile(join(output, "failure.txt"), String(error?.stack || error) + "\n").catch(() => {});
   console.error(error);
   console.error(`Artifacts: ${output}`);
   process.exitCode = 1;
 } finally {
-  await browser?.close();
-  await vite?.close();
+  clearTimeout(deadline);
+  if (browser) await withTimeout(browser.close(), 5000, "browser.close").catch(() => {});
+  if (vite) await withTimeout(vite.close(), 5000, "vite.close").catch(() => {});
 }

@@ -11,6 +11,8 @@
     "test:playback": "node scripts/test-playback.mjs",
     "test:space-ui": "node scripts/test-space-ui.mjs",
     "test:api-loading": "node scripts/test-api-loading.mjs",
+    "test:fixtures": "node scripts/test-fixtures.mjs",
+    "test:store": "node scripts/test-store.mjs",
     "tauri": "tauri",
     "app:dev": "tauri dev",
     "app:build": "tauri build",
@@ -22,12 +24,10 @@
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",
     "@tauri-apps/api": "^2.12.4",
-    "clsx": "2.1.1",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "hls.js": "1.6.19",
     "react": "19.2.6",
     "react-dom": "19.2.6",
-    "tailwind-merge": "3.4.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
@@ -41,7 +41,7 @@
     "playwright-core": "1.63.0",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
-    "vite": "7.3.2"
+    "vite": "7.3.8"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

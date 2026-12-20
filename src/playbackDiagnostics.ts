@@ -246,7 +246,10 @@ export function observeHls(hls: Hls, trace: (event: string, data?: Data) => void
     fragment: data.frag?.sn, resource: data.frag ? mediaResource(data.frag.url) : undefined }));
 }
 
+let pageEventsInstalled = false;
 export function installPlaybackPageEvents() {
+  if (pageEventsInstalled) return;
+  pageEventsInstalled = true;
   document.addEventListener("visibilitychange", () => tracePlayback("page.visibility", { visibility: document.visibilityState }));
   window.addEventListener("pagehide", () => { tracePlayback("page.hide"); void flushPlaybackLog(); });
   document.addEventListener("securitypolicyviolation", e => tracePlayback("security.csp_violation", { directive: e.effectiveDirective, disposition: e.disposition, resource: mediaResource(e.blockedURI) }));

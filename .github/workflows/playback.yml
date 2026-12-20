@@ -27,8 +27,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install local media generator and headless browser
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=30 ffmpeg
           pnpm exec playwright-core install --with-deps chromium
       - name: Run playback checks and collect diagnostics
         env:

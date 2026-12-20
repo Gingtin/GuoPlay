@@ -31,6 +31,22 @@ let temporaryMedia, vite, media, browser;
 let nextRequest = 0;
 const requests = new Set();
 
+async function withTimeout(promise, ms, label) {
+  let timer;
+  const target = Promise.resolve(promise);
+  target.catch(() => {});
+  try {
+    return await Promise.race([
+      target,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function serveMedia(dir) {
   const manifest = await readFile(join(dir, "list.m3u8"), "utf8");
   assert(manifest.startsWith("#EXTM3U") && manifest.includes("#EXT-X-ENDLIST"), "Expected a local VOD HLS fixture");
@@ -53,13 +69,17 @@ async function serveMedia(dir) {
         fragment = basename(new URL(url.searchParams.get("u")).pathname);
         assert(/^seg\d+\.ts$/.test(fragment), "Unexpected fixture segment");
         await new Promise(done => setTimeout(done, 120));
+        if (res.destroyed || req.destroyed) return;
         body = await readFile(join(dir, fragment)); kind = "video/mp2t";
       } else { status = 404; body = Buffer.from("not found"); kind = "text/plain"; }
+      if (res.headersSent || res.destroyed) return;
       bytes = body.length;
       res.writeHead(status, { "Content-Type": kind, "Content-Length": bytes, "Access-Control-Allow-Origin": "*" });
       res.end(body);
     } catch {
-      status = 404; res.writeHead(status); res.end("fixture error");
+      if (!res.headersSent && !res.destroyed) {
+        status = 404; res.writeHead(status); res.end("fixture error");
+      }
     }
   });
   server.on("connection", socket => { requests.add(socket); socket.on("close", () => requests.delete(socket)); });
@@ -237,8 +257,15 @@ async function lifecyclePlayerCheck(page, legacy) {
   const gate = new Promise(done => { release = done; });
   const manifestHeld = new Promise(done => { held = done; });
   await page.route("**/hls?*", async route => {
-    const response = await route.fetch(); held(); await gate;
-    await route.fulfill({ response });
+    try {
+      const response = await route.fetch();
+      held();
+      await gate;
+      await route.fulfill({ response });
+    } catch {
+      held();
+      await route.abort().catch(() => {});
+    }
   });
   try {
     await page.goto(`${report.ui}/tests/player-seek.html?diagnostics=1&proxy=${encodeURIComponent(report.media)}${legacy ? "&legacy=1" : ""}`);
@@ -273,15 +300,22 @@ async function lifecyclePlayerCheck(page, legacy) {
     await page.waitForFunction(() => !document.querySelector('input[aria-label="播放进度"]').disabled);
     assert(await page.locator("video").evaluate(v => v.paused), "Native/PiP pause must survive page reactivation");
     return { inactive_paused: state.paused, inactive_fragment_loading: false, manual_pause_preserved: true, native_pause_preserved: true };
-  } finally { clearTimeout(holdDeadline); release(); await page.unroute("**/hls?*"); }
+  } finally { clearTimeout(holdDeadline); release(); await page.unroute("**/hls?*").catch(() => {}); }
 }
 async function visibilityAndPipCheck(page) {
   let release = () => {}, held, holdDeadline;
   const gate = new Promise(done => { release = done; });
   const manifestHeld = new Promise(done => { held = done; });
   await page.route("**/hls?*", async route => {
-    const response = await route.fetch(); held(); await gate;
-    await route.fulfill({ response });
+    try {
+      const response = await route.fetch();
+      held();
+      await gate;
+      await route.fulfill({ response });
+    } catch {
+      held();
+      await route.abort().catch(() => {});
+    }
   });
   try {
     await page.goto(`${report.ui}/tests/player-seek.html?diagnostics=1&proxy=${encodeURIComponent(report.media)}`);
@@ -329,7 +363,7 @@ async function visibilityAndPipCheck(page) {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     return { hidden_autoplay_blocked: true, foreground_resumed: true, pip_preserved_when_hidden: true };
-  } finally { clearTimeout(holdDeadline); release(); await page.unroute("**/hls?*"); }
+  } finally { clearTimeout(holdDeadline); release(); await page.unroute("**/hls?*").catch(() => {}); }
 }
 async function lifecycleCheck(page) {
   const feed = await lifecyclePlayerCheck(page, false);
@@ -379,10 +413,9 @@ try {
     page.on("console", msg => jsonl(join(dir, "console.jsonl"), { type: msg.type(), text: msg.text() }));
     page.on("pageerror", error => { pageErrors.push(error.message); jsonl(join(dir, "console.jsonl"), { type: "pageerror", text: error.message }); });
     const result = { name, status: "running", started: new Date().toISOString() }; report.cases.push(result);
-    let deadline;
     try {
       const action = name === "seek" || name === "legacy" ? seekChecks(page, name === "legacy") : name === "stall" ? stallCheck(page) : name === "mms" ? managedMediaCheck(page) : lifecycleCheck(page);
-      result.metrics = await Promise.race([action, new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Scenario exceeded 45 seconds")), 45000); })]);
+      result.metrics = await withTimeout(action, 45000, `Scenario ${name}`);
       assert.deepEqual(pageErrors, [], "Browser script errors");
       assert.deepEqual(externalRequests, [], "Unexpected external network requests");
       result.status = "passed"; console.log(`PASS ${name}: ${JSON.stringify(result.metrics)}`);
@@ -390,28 +423,32 @@ try {
       result.status = "failed"; result.error = error.message;
       console.error(`FAIL ${name}: ${error.message}`);
     } finally {
-      clearTimeout(deadline);
-      await getLogs(page).catch(() => {});
+      await withTimeout(getLogs(page), 5000, "getLogs").catch(() => {});
       result.page_errors = pageErrors; result.external_requests = externalRequests;
-      await page.screenshot({ path: join(dir, "final.png") }).catch(() => {});
-      await context.tracing.stop({ path: join(dir, "trace.zip") }).catch(() => {});
-      await context.close();
+      await withTimeout(page.screenshot({ path: join(dir, "final.png") }), 5000, "screenshot").catch(() => {});
+      await withTimeout(context.tracing.stop({ path: join(dir, "trace.zip") }), 5000, "tracing.stop").catch(() => {});
+      await withTimeout(context.close(), 5000, "context.close").catch(() => {});
       result.finished = new Date().toISOString();
-      await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
+      await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n").catch(() => {});
     }
   }
 } catch (error) {
   report.setup_error = error.message; console.error(error.message);
 } finally {
-  await browser?.close();
-  for (const socket of requests) socket.destroy();
-  if (media) await new Promise(done => media.close(done));
-  await vite?.close();
-  if (temporaryMedia) await rm(temporaryMedia, { recursive: true, force: true });
+  if (browser) await withTimeout(browser.close(), 5000, "browser.close").catch(() => {});
+  for (const socket of requests) {
+    try { socket.destroy(); } catch { /* ignore */ }
+  }
+  if (media) {
+    media.closeAllConnections?.();
+    await withTimeout(new Promise(done => media.close(done)), 5000, "media.close").catch(() => {});
+  }
+  if (vite) await withTimeout(vite.close(), 5000, "vite.close").catch(() => {});
+  if (temporaryMedia) await rm(temporaryMedia, { recursive: true, force: true }).catch(() => {});
   report.finished = new Date().toISOString();
   report.passed = report.cases.filter(c => c.status === "passed").length;
   report.failed = report.cases.filter(c => c.status !== "passed").length + (report.setup_error ? 1 : 0);
-  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
+  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n").catch(() => {});
   console.log(`Playback checks: ${report.passed} passed, ${report.failed} failed. Artifacts: ${output}`);
   process.exitCode = report.failed ? 1 : 0;
 }

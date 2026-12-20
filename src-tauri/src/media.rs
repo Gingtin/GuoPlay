@@ -4,7 +4,10 @@
 //! 所以图片与视频统一走本地自定义协议（Windows/Android 为 `http://guoplay.localhost`，
 //! macOS 为 `guoplay://localhost`，见 [`LOCAL_ORIGIN`]）。
 
-use crate::net::{fetch_bytes, fetch_bytes_lane, get_media_stream, MediaLane, MediaNetError};
+use crate::net::{
+    fetch_bytes, fetch_bytes_lane, fetch_bytes_with_url_lane, get_media_stream, MediaLane,
+    MediaNetError,
+};
 use aes::cipher::{BlockDecrypt, KeyInit};
 use aes::Aes128;
 use bytes::Bytes;
@@ -509,14 +512,16 @@ fn aes_cbc_decrypt(data: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> Option<Vec<u8>
     Some(out)
 }
 
-fn strip_padding(mut buf: Vec<u8>) -> Vec<u8> {
-    let pad = *buf.last().unwrap_or(&0) as usize;
-    if pad > 0 && pad <= 16 && buf.len() >= pad
-        && buf[buf.len() - pad..].iter().all(|b| *b as usize == pad)
-    {
-        buf.truncate(buf.len() - pad);
+fn strip_padding(mut buf: Vec<u8>) -> Option<Vec<u8>> {
+    let pad = *buf.last()? as usize;
+    if pad == 0 || pad > 16 || buf.len() < pad {
+        return None;
     }
-    buf
+    if !buf[buf.len() - pad..].iter().all(|b| *b as usize == pad) {
+        return None;
+    }
+    buf.truncate(buf.len() - pad);
+    Some(buf)
 }
 
 fn image_kind(buf: &[u8]) -> Option<&'static str> {
@@ -534,6 +539,44 @@ fn image_kind(buf: &[u8]) -> Option<&'static str> {
     }
     if buf.starts_with(b"RIFF") && &buf[8..12] == b"WEBP" {
         return Some("image/webp");
+    }
+    if &buf[4..8] == b"ftyp"
+        && matches!(
+            &buf[8..12],
+            b"avif" | b"avis" | b"heic" | b"heix" | b"mif1" | b"msf1"
+        )
+    {
+        return Some("image/avif");
+    }
+    if buf.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if buf.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        return Some("image/x-icon");
+    }
+    if buf.starts_with(b"II*\0") || buf.starts_with(b"MM\0*") {
+        return Some("image/tiff");
+    }
+    None
+}
+
+fn strip_decrypted_image(dec: Vec<u8>) -> Option<(&'static str, Vec<u8>)> {
+    if let Some(stripped) = strip_padding(dec.clone()) {
+        if let Some(kind) = image_kind(&stripped) {
+            return Some((kind, stripped));
+        }
+    }
+    // 兼容少量上游使用 Zero-Padding / 无填充加密封面：仅在结果匹配已知栅格图魔数时放行。
+    if let Some(last_nz) = dec.iter().rposition(|&b| b != 0) {
+        if last_nz + 1 < dec.len() {
+            let trimmed = dec[..=last_nz].to_vec();
+            if let Some(kind) = image_kind(&trimmed) {
+                return Some((kind, trimmed));
+            }
+        }
+    }
+    if let Some(kind) = image_kind(&dec) {
+        return Some((kind, dec));
     }
     None
 }
@@ -572,22 +615,22 @@ pub async fn load_image_lane(url: &str) -> Result<(String, Arc<Vec<u8>>), MediaN
                 }
             }
             let (_, bytes) = fetch_bytes_lane(&url_owned, MediaLane::Image).await?;
-            let plain = if image_kind(&bytes).is_some() {
-                bytes
+            let (sniffed, plain) = if let Some(kind) = image_kind(&bytes) {
+                (kind, bytes)
             } else if let Some((key, iv)) = decrypt_cfg {
                 let dec = aes_cbc_decrypt(&bytes, &key, &iv)
                     .ok_or_else(|| MediaNetError::Upstream("封面解密失败".to_string()))?;
-                strip_padding(dec)
+                strip_decrypted_image(dec)
+                    .ok_or_else(|| MediaNetError::Upstream("封面解密后不是有效图片".to_string()))?
             } else {
                 return Err(MediaNetError::Upstream("封面不是有效图片".to_string()));
             };
-            let sniffed = image_kind(&plain);
-            let kind = sniffed.unwrap_or("image/jpeg").to_string();
+            let kind = sniffed.to_string();
             let byte_len = plain.len();
             let arc = Arc::new(plain);
             if crate::api::current_space_epoch() == captured_epoch {
                 cache_put(&IMG_CACHE, cache_key.clone(), arc.clone(), byte_len);
-                if allow_disk && sniffed.is_some() {
+                if allow_disk {
                     if let Some(dir) = disk_dir {
                         let arc_disk = arc.clone();
                         // 后台异步落盘，避免磁盘 I/O 或 LRU 扫描阻塞首屏封面返回。
@@ -745,22 +788,25 @@ pub async fn load_playlist_lane(url: &str, prefix: &str) -> Result<Arc<Vec<u8>>,
     if let Some(hit) = cache_get(&PL_CACHE, &cache_key) {
         return Ok(hit);
     }
+    let space_id = crate::space::active_space_id();
     let captured_epoch = crate::api::current_space_epoch();
     let url_owned = url.to_string();
     let prefix_owned = prefix.to_string();
-    let flight_key = cache_key.clone();
+    let flight_key = format!("{space_id}|{captured_epoch}|{cache_key}");
     PL_FLIGHT
         .run(flight_key, move || async move {
             if let Some(hit) = cache_get(&PL_CACHE, &cache_key) {
                 return Ok(hit);
             }
-            let (_, bytes) = fetch_bytes_lane(&url_owned, MediaLane::Stream).await?;
+            let (_, final_url, bytes) = fetch_bytes_with_url_lane(&url_owned, MediaLane::Stream).await?;
             let text = std::str::from_utf8(&bytes)
                 .map_err(|_| MediaNetError::Upstream("播放列表不是 UTF-8 文本".to_string()))?;
-            if !text.trim_start_matches('\u{feff}').starts_with("#EXTM3U") {
+            let stripped_text = text.trim_start_matches(|c: char| c == '\u{feff}' || c.is_ascii_whitespace());
+            if !stripped_text.starts_with("#EXTM3U") {
                 return Err(MediaNetError::Upstream("响应不是 HLS 播放列表".to_string()));
             }
-            let rewritten = rewrite_playlist(&url_owned, text, &prefix_owned).into_bytes();
+            // 使用重定向后的最终地址作为相对分片/子清单的基址，防止 302 跨目录/跨 CDN 404。
+            let rewritten = rewrite_playlist(&final_url, stripped_text, &prefix_owned).into_bytes();
             let byte_len = rewritten.len();
             let arc = Arc::new(rewritten);
             if crate::api::current_space_epoch() == captured_epoch {
@@ -781,18 +827,19 @@ pub async fn load_playlist(url: &str, prefix: &str) -> Result<Arc<Vec<u8>>, Stri
 fn rewrite_playlist(url: &str, text: &str, prefix: &str) -> String {
     let base_parsed = url::Url::parse(url).ok();
     let mut out = String::with_capacity(text.len() + 512);
-    for raw in text.trim_start_matches('\u{feff}').lines() {
-        let line = raw.trim_end();
+    for raw in text.trim_start_matches(|c: char| c == '\u{feff}' || c.is_ascii_whitespace()).lines() {
+        let line = raw.trim();
         if line.is_empty() {
             out.push('\n');
             continue;
         }
         if line.starts_with('#') {
+            let upper = line.to_ascii_uppercase();
             // 禁用可派生 URL 的内容引导；DATERANGE 保留时间线/SCTE-35 元数据。
-            if line.starts_with("#EXT-X-CONTENT-STEERING:") {
+            if upper.starts_with("#EXT-X-CONTENT-STEERING:") {
                 continue;
             }
-            if line.starts_with("#EXT-X-DATERANGE:") {
+            if upper.starts_with("#EXT-X-DATERANGE:") {
                 if let Some((tag, attributes)) = hls_attributes(line) {
                     let safe: Vec<&str> = attributes
                         .into_iter()
@@ -810,7 +857,7 @@ fn rewrite_playlist(url: &str, text: &str, prefix: &str) -> String {
                 }
                 continue;
             }
-            if line.contains('=') && line.to_ascii_uppercase().contains("URI") {
+            if line.contains('=') && upper.contains("URI") {
                 // KEY/MAP/MEDIA/SESSION-KEY/PART/PRELOAD-HINT 等 URI 都必须经过目标检查（单遍扫描改写）。
                 rewrite_uri_attributes_into(base_parsed.as_ref(), url, line, prefix, &mut out);
             } else {
@@ -944,7 +991,7 @@ fn extract_prewarm_targets(rewritten_playlist: &str) -> (Option<String>, Option<
         if line.is_empty() {
             continue;
         }
-        if key_url.is_none() && line.starts_with("#EXT-X-KEY:") {
+        if key_url.is_none() && line.to_ascii_uppercase().starts_with("#EXT-X-KEY:") {
             key_url = extract_seg_target(line);
         } else if seg_url.is_none() && !line.starts_with('#') {
             seg_url = extract_seg_target(line);
@@ -1030,7 +1077,13 @@ async fn prewarm_bounded_resource(target: &str, origin: &str, captured_epoch: u6
         return;
     }
 
-    let mime = infer_segment_mime(target, upstream_ctype.as_deref());
+    let mut mime = infer_segment_mime(target, upstream_ctype.as_deref());
+    if let Some(ts_off) = detect_mpegts_offset(&buf) {
+        if ts_off > 0 {
+            buf.drain(..ts_off);
+        }
+        mime = "video/mp2t".to_string();
+    }
     let len = buf.len();
     let arc = Arc::new(buf);
     if len <= 65536 {
@@ -1195,8 +1248,7 @@ fn segment_response(
     range: Option<&str>,
 ) -> Response<Vec<u8>> {
     let playlist = ctype.is_some_and(|t| t.to_ascii_lowercase().contains("mpegurl"))
-        || bytes.starts_with(b"#EXTM3U")
-        || bytes.starts_with(b"\xef\xbb\xbf#EXTM3U");
+        || is_extm3u_prefix(bytes);
     if playlist {
         return match std::str::from_utf8(bytes) {
             Ok(text) => respond(
@@ -1214,6 +1266,15 @@ fn segment_response(
             ),
         };
     }
+    if let Some(ts_off) = detect_mpegts_offset(bytes) {
+        return respond_slice(
+            200,
+            "video/mp2t",
+            &bytes[ts_off..],
+            "public, max-age=3600",
+            range,
+        );
+    }
     respond_slice(
         200,
         ctype.unwrap_or("application/octet-stream"),
@@ -1221,6 +1282,48 @@ fn segment_response(
         "public, max-age=3600",
         range,
     )
+}
+
+fn has_ts_sync_run(buf: &[u8], offset: usize, count: usize) -> bool {
+    if count == 0 {
+        return false;
+    }
+    let Some(last) = offset.checked_add(188 * (count - 1)) else {
+        return false;
+    };
+    if last >= buf.len() {
+        return false;
+    }
+    (0..count).all(|i| buf[offset + i * 188] == 0x47)
+}
+
+fn has_fake_image_prefix(buf: &[u8]) -> bool {
+    buf.starts_with(b"\x89PNG\r\n\x1a\n")
+        || buf.starts_with(b"GIF87a")
+        || buf.starts_with(b"GIF89a")
+        || buf.starts_with(b"BM")
+        || buf.starts_with(&[0xFF, 0xD8, 0xFF])
+}
+
+/// 识别伪装为图片的 MPEG-TS 分片（或 MIME 错误的原样 TS 流），返回 TS 同步字节起始偏移。
+fn detect_mpegts_offset(buf: &[u8]) -> Option<usize> {
+    if has_ts_sync_run(buf, 0, 3) {
+        return Some(0);
+    }
+    if !has_fake_image_prefix(buf) || buf.len() < 188 * 2 + 2 {
+        return None;
+    }
+    let max_scan = buf.len().saturating_sub(188 * 2 + 1).min(16384);
+    for offset in 1..=max_scan {
+        if buf[offset] != 0x47 {
+            continue;
+        }
+        let needed = if offset + 188 * 3 < buf.len() { 4 } else { 3 };
+        if has_ts_sync_run(buf, offset, needed) {
+            return Some(offset);
+        }
+    }
+    None
 }
 
 fn infer_segment_mime(url: &str, ctype: Option<&str>) -> String {
@@ -1234,13 +1337,40 @@ fn infer_segment_mime(url: &str, ctype: Option<&str>) -> String {
         "video/mp2t".to_string()
     } else if p.ends_with(".m4s") || p.ends_with(".mp4") {
         "video/mp4".to_string()
+    } else if p.ends_with(".m4a") {
+        "audio/mp4".to_string()
+    } else if p.ends_with(".aac") {
+        "audio/aac".to_string()
+    } else if p.ends_with(".mp3") {
+        "audio/mpeg".to_string()
+    } else if p.ends_with(".vtt") {
+        "text/vtt; charset=utf-8".to_string()
+    } else if p.ends_with(".webm") {
+        "video/webm".to_string()
+    } else if p.ends_with(".mkv") {
+        "video/x-matroska".to_string()
+    } else if p.ends_with(".mov") {
+        "video/quicktime".to_string()
     } else {
         "application/octet-stream".to_string()
     }
 }
 
-fn is_extm3u_prefix(buf: &[u8]) -> bool {
-    buf.starts_with(b"#EXTM3U") || buf.starts_with(b"\xef\xbb\xbf#EXTM3U")
+fn is_extm3u_prefix(mut buf: &[u8]) -> bool {
+    loop {
+        if let Some(rest) = buf.strip_prefix(b"\xef\xbb\xbf") {
+            buf = rest;
+        } else if let Some((&b, rest)) = buf.split_first() {
+            if b.is_ascii_whitespace() {
+                buf = rest;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    buf.starts_with(b"#EXTM3U")
 }
 
 fn http_plain(status: HttpStatusCode, body: Vec<u8>, cache: &str) -> http::Response<ProxyBody> {
@@ -1341,8 +1471,12 @@ fn build_streaming_response(
     let mut builder = http::Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
-        .header(header::ACCEPT_RANGES, accept_ranges.unwrap_or("bytes"))
         .header(header::CACHE_CONTROL, "public, max-age=3600");
+    if let Some(ar) = accept_ranges.or((status == HttpStatusCode::PARTIAL_CONTENT).then_some("bytes")) {
+        if let Ok(val) = HeaderValue::from_str(ar) {
+            builder = builder.header(header::ACCEPT_RANGES, val);
+        }
+    }
     if let Some(len) = content_length {
         builder = builder.header(header::CONTENT_LENGTH, len.to_string());
     }
@@ -1365,15 +1499,29 @@ fn finish_seg_flight(
     }
 }
 
-async fn finish_bounded_playlist_http(
-    target: &str,
-    origin: &str,
+struct PlaylistFinishCtx<'a> {
+    target: &'a str,
+    rewrite_base: &'a str,
+    origin: &'a str,
+    range_header: Option<&'a str>,
     is_head: bool,
     captured_epoch: u64,
+}
+
+async fn finish_bounded_playlist_http(
+    ctx: PlaylistFinishCtx<'_>,
     mut buf: Vec<u8>,
     mut s: impl Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
     flight_guard: &mut Option<FlightCleanupGuard<SegFlightOutcome>>,
 ) -> http::Response<ProxyBody> {
+    let PlaylistFinishCtx {
+        target,
+        rewrite_base,
+        origin,
+        range_header,
+        is_head,
+        captured_epoch,
+    } = ctx;
     while let Some(chunk_res) = s.next().await {
         let chunk = match chunk_res {
             Ok(c) => c,
@@ -1383,7 +1531,7 @@ async fn finish_bounded_playlist_http(
                 return http_plain(HttpStatusCode::BAD_GATEWAY, msg.into_bytes(), "no-store");
             }
         };
-        if buf.len() + chunk.len() > MAX_PLAYLIST_BYTES {
+        if buf.len().saturating_add(chunk.len()) > MAX_PLAYLIST_BYTES {
             let err = MediaNetError::Upstream("playlist too large".to_string());
             finish_seg_flight(flight_guard, Err(err));
             return http_plain(
@@ -1396,7 +1544,7 @@ async fn finish_bounded_playlist_http(
     }
     match std::str::from_utf8(&buf) {
         Ok(text) => {
-            let rewritten = rewrite_playlist(target, text, origin).into_bytes();
+            let rewritten = rewrite_playlist(rewrite_base, text, origin).into_bytes();
             let byte_len = rewritten.len();
             let arc = Arc::new(rewritten);
             if crate::api::current_space_epoch() == captured_epoch {
@@ -1418,7 +1566,7 @@ async fn finish_bounded_playlist_http(
                 "application/vnd.apple.mpegurl",
                 bytes_from_arc(arc),
                 "public, max-age=3600",
-                None,
+                range_header,
                 is_head,
             )
         }
@@ -1482,6 +1630,7 @@ async fn fetch_seg_http_uncached(
         return http_plain(HttpStatusCode::BAD_GATEWAY, msg.into_bytes(), "no-store");
     }
 
+    let final_url = resp.url().to_string();
     let upstream_ctype = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -1498,9 +1647,30 @@ async fn fetch_seg_http_uncached(
         .get(reqwest::header::ACCEPT_RANGES)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let mime = infer_segment_mime(target, upstream_ctype.as_deref());
+    let mut mime = infer_segment_mime(target, upstream_ctype.as_deref());
+    let declared_playlist = upstream_ctype
+        .as_deref()
+        .is_some_and(|t| t.to_ascii_lowercase().contains("mpegurl"));
 
-    // 1) 带 Range 或上游返回 206：直接真流式透传（不缓冲进内存），permit 随 Body Drop 自动归还。
+    // 1) 明确声明 mpegurl 的子清单（含带 Range 请求）：必须先有界改写内层 URI，防止绕过代理改写。
+    if declared_playlist {
+        return finish_bounded_playlist_http(
+            PlaylistFinishCtx {
+                target,
+                rewrite_base: &final_url,
+                origin,
+                range_header,
+                is_head,
+                captured_epoch,
+            },
+            Vec::new(),
+            resp.bytes_stream(),
+            &mut flight_guard,
+        )
+        .await;
+    }
+
+    // 2) 带 Range 或上游返回 206：直接真流式透传（不缓冲进内存），permit 随 Body Drop 自动归还。
     if range_header.is_some() || status == HttpStatusCode::PARTIAL_CONTENT {
         finish_seg_flight(&mut flight_guard, Ok(SegFlightOutcome::StreamSeparately));
         let body = if is_head {
@@ -1526,23 +1696,6 @@ async fn fetch_seg_http_uncached(
             accept_ranges.as_deref(),
             body,
         );
-    }
-
-    // 2) 明确声明 mpegurl 的子清单：有界读完（上限 2MB），改写内层 URI 并写入 PL_CACHE。
-    let declared_playlist = upstream_ctype
-        .as_deref()
-        .is_some_and(|t| t.to_ascii_lowercase().contains("mpegurl"));
-    if declared_playlist {
-        return finish_bounded_playlist_http(
-            target,
-            origin,
-            is_head,
-            captured_epoch,
-            Vec::new(),
-            resp.bytes_stream(),
-            &mut flight_guard,
-        )
-        .await;
     }
 
     // 3) 已知大于缓存阈值的大文件（例如直链 MP4）：立即释放同行等待者并真流式透传，内存恒定 O(chunk)。
@@ -1573,11 +1726,11 @@ async fn fetch_seg_http_uncached(
         );
     }
 
-    // 4) 小文件或未知长度响应：Peek 首块（至少 10 字节或 EOF）判断是否为隐藏子 m3u8。
+    // 4) 小文件或未知长度响应：Peek 首块（至少 64 字节或 EOF）判断是否为隐藏子 m3u8（兼容前导 BOM 与空白行）。
     let mut raw_stream = resp.bytes_stream();
     let mut peek_buf = Vec::new();
     let mut eof = false;
-    while peek_buf.len() < 10 {
+    while peek_buf.len() < 64 {
         match raw_stream.next().await {
             Some(Ok(chunk)) => {
                 if !chunk.is_empty() {
@@ -1596,30 +1749,26 @@ async fn fetch_seg_http_uncached(
         }
     }
 
-    // 4a) 检测到 #EXTM3U（含 BOM）：有界读完（上限 2MB），递归重写并写入 PL_CACHE，绝不泄露内层 URL。
+    // 4a) 检测到 #EXTM3U（含 BOM 与前导空白）：有界读完（上限 2MB），递归重写并写入 PL_CACHE，绝不泄露内层 URL。
     if is_extm3u_prefix(&peek_buf) {
+        let ctx = PlaylistFinishCtx {
+            target,
+            rewrite_base: &final_url,
+            origin,
+            range_header: None,
+            is_head,
+            captured_epoch,
+        };
         if eof {
             return finish_bounded_playlist_http(
-                target,
-                origin,
-                is_head,
-                captured_epoch,
+                ctx,
                 peek_buf,
                 stream::empty(),
                 &mut flight_guard,
             )
             .await;
         }
-        return finish_bounded_playlist_http(
-            target,
-            origin,
-            is_head,
-            captured_epoch,
-            peek_buf,
-            raw_stream,
-            &mut flight_guard,
-        )
-        .await;
+        return finish_bounded_playlist_http(ctx, peek_buf, raw_stream, &mut flight_guard).await;
     }
 
     // 4b) 已知长度 <= SEG_CACHE_MAX_BYTES（或首块即读完）：收全后入缓存并返回零拷贝 Bytes。
@@ -1667,6 +1816,12 @@ async fn fetch_seg_http_uncached(
                 peek_buf.extend_from_slice(&chunk);
             }
         }
+        if let Some(ts_off) = detect_mpegts_offset(&peek_buf) {
+            if ts_off > 0 {
+                peek_buf.drain(..ts_off);
+            }
+            mime = "video/mp2t".to_string();
+        }
         let len = peek_buf.len();
         let arc = Arc::new(peek_buf);
         if crate::api::current_space_epoch() == captured_epoch {
@@ -1692,7 +1847,34 @@ async fn fetch_seg_http_uncached(
         );
     }
 
-    // 4c) 未知长度非清单二进制流：通知等待者并把已 peek 的首块与后续流链式拼接，零浪费真流式透传！
+    // 4c) 未知长度非清单二进制流：若疑似 TS 或伪装图片头，多 peek 至多 4KB 以可靠识别并剥离伪装头。
+    if !eof && (peek_buf.first() == Some(&0x47) || has_fake_image_prefix(&peek_buf)) {
+        while peek_buf.len() < 4096 {
+            match raw_stream.next().await {
+                Some(Ok(chunk)) => {
+                    if !chunk.is_empty() {
+                        peek_buf.extend_from_slice(&chunk);
+                    }
+                }
+                Some(Err(e)) => {
+                    let msg = crate::net::err_text(&e);
+                    finish_seg_flight(&mut flight_guard, Err(MediaNetError::Upstream(msg.clone())));
+                    return http_plain(HttpStatusCode::BAD_GATEWAY, msg.into_bytes(), "no-store");
+                }
+                None => {
+                    eof = true;
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(ts_off) = detect_mpegts_offset(&peek_buf) {
+        if ts_off > 0 {
+            peek_buf.drain(..ts_off);
+        }
+        mime = "video/mp2t".to_string();
+    }
+    let _ = eof;
     finish_seg_flight(&mut flight_guard, Ok(SegFlightOutcome::StreamSeparately));
     let body = if is_head {
         drop(permit);
@@ -1773,7 +1955,9 @@ async fn handle_seg_http(
         return fetch_seg_http_uncached(target, origin, range_header, is_head, None).await;
     }
 
-    let flight_key = format!("{origin}|{target}");
+    let space_id = crate::space::active_space_id();
+    let captured_epoch = crate::api::current_space_epoch();
+    let flight_key = format!("{space_id}|{captured_epoch}|{origin}|{target}");
     enum LeaderOrWaiter {
         Waiter(watch::Receiver<Option<Result<SegFlightOutcome, MediaNetError>>>),
         Leader(tokio::task::JoinHandle<http::Response<ProxyBody>>),
@@ -2098,7 +2282,7 @@ pub(crate) mod tests {
     /// 与真实播放列表同构：带签名的分片地址 + 加密 KEY + 相对路径分片。
     #[test]
     fn playlist_rewrite_works() {
-        let base = "https://cdn.example/videos5/abc/abc.m3u8?auth_key=9999999999-0-0-deadbeef&v=3&via=hgdj";
+        let base = "https://cdn.example/videos5/abc/abc.m3u8?auth_key=9999999999-0-0-deadbeef&v=3&via=demo";
         let text = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?auth_key=9999999999-0-0-deadbeef\"\n#EXTINF:4,\nseg-1.ts?auth_key=9999999999-0-0-deadbeef\n";
         let body = rewrite_playlist(base, text, LOCAL_ORIGIN);
 
@@ -2150,9 +2334,51 @@ pub(crate) mod tests {
         }
 
         let decrypted = aes_cbc_decrypt(&encrypted, test_key, test_iv).expect("decrypt");
-        let stripped = strip_padding(decrypted);
+        let stripped = strip_padding(decrypted).expect("valid pkcs7 padding");
         assert_eq!(stripped, plain);
         assert_eq!(image_kind(&stripped), Some("image/jpeg"));
+        assert!(strip_padding(vec![0u8; 16]).is_none());
+        assert!(strip_padding(vec![1, 2, 3, 2]).is_none());
+        // 验证新增栅格图魔数与零填充解密兼容（SVG 仍严格拒绝）
+        assert_eq!(image_kind(b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00"), Some("image/avif"));
+        assert_eq!(image_kind(b"BM\x36\x00\x00\x00\x00\x00\x00\x00\x36\x00"), Some("image/bmp"));
+        assert_eq!(image_kind(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"), None);
+        let mut zero_padded = b"\xFF\xD8\xFF\xE0jpg-bytes-123".to_vec();
+        zero_padded.resize(32, 0);
+        let (zk, zdata) = strip_decrypted_image(zero_padded).expect("zero-padded jpeg");
+        assert_eq!(zk, "image/jpeg");
+        assert_eq!(zdata, b"\xFF\xD8\xFF\xE0jpg-bytes-123");
+        assert!(is_extm3u_prefix(b"\xef\xbb\xbf\r\n  #EXTM3U\n"));
+    }
+
+    #[test]
+    fn disguised_png_ts_segment_is_stripped_and_typed_as_mp2t() {
+        let mut fake = b"\x89PNG\r\n\x1a\nfake-header-padding".to_vec();
+        let ts_start = fake.len();
+        for pkt_idx in 0..4u8 {
+            let mut pkt = vec![0u8; 188];
+            pkt[0] = 0x47;
+            pkt[1] = pkt_idx;
+            fake.extend_from_slice(&pkt);
+        }
+        assert_eq!(detect_mpegts_offset(&fake), Some(ts_start));
+        let resp = segment_response(
+            "https://cdn.example/seg0.png",
+            Some("image/png"),
+            &fake,
+            "http://127.0.0.1:51234/tok",
+            None,
+        );
+        assert_eq!(resp.status(), 200);
+        assert_eq!(
+            resp.headers().get("Content-Type").and_then(|v| v.to_str().ok()),
+            Some("video/mp2t")
+        );
+        assert_eq!(resp.body().len(), 188 * 4);
+        assert_eq!(resp.body()[0], 0x47);
+
+        let real_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01".to_vec();
+        assert_eq!(detect_mpegts_offset(&real_png), None);
     }
 
     /// 联网测试：默认跳过。封面地址带时效签名，不能硬编码进仓库，

@@ -38,10 +38,13 @@ jobs:
       - name: TypeScript & Vite Build
         run: pnpm build
 
+      - name: Run Store Persistence Unit Tests
+        run: pnpm test:store
+
       - name: Install Playwright Chromium & FFmpeg
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=30 ffmpeg
           pnpm exec playwright-core install --with-deps chromium
 
       - name: Run Playback Regressions
@@ -51,6 +54,7 @@ jobs:
         run: |
           pnpm test:space-ui
           pnpm test:api-loading
+          pnpm test:fixtures
 
       - name: Upload Regression Artifacts on Failure
         if: failure()

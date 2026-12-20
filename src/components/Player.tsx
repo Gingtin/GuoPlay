@@ -108,13 +108,25 @@ export default function Player({
 
   useEffect(() => {
     if (!src) return;
+    if (touchPreviewRafRef.current !== null) {
+      cancelAnimationFrame(touchPreviewRafRef.current);
+      touchPreviewRafRef.current = null;
+    }
     touchScrubRef.current = { active: false, target: null };
     setTouchPreview(null);
     setScrubbing(false);
+    setVsize({ w: 0, h: 0 });
     setTime(0);
     setDuration(0);
     dispatchMachine({ type: "LOAD_START" });
   }, [src]);
+
+  useEffect(() => () => {
+    if (touchPreviewRafRef.current !== null) {
+      cancelAnimationFrame(touchPreviewRafRef.current);
+      touchPreviewRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const onFs = () => setFull(!!document.fullscreenElement);

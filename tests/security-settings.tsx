@@ -1,4 +1,4 @@
-import React, { act } from "react";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "../src/api";
 import { AppProvider, useStoreFields, type Store } from "../src/store";

@@ -66,8 +66,27 @@ fn set_profile(next: Option<SourceProfile>) {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceProfile {
+    #[serde(deserialize_with = "deserialize_schema_version")]
     pub schema_version: u32,
     pub spaces: Vec<SpaceConfig>,
+}
+
+fn deserialize_schema_version<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    match val {
+        serde_json::Value::Number(n) => n
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| serde::de::Error::custom("schemaVersion 必须是正整数")),
+        serde_json::Value::String(s) => s
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| serde::de::Error::custom("schemaVersion 必须是正整数")),
+        _ => Err(serde::de::Error::custom("schemaVersion 必须是数字或数字字符串")),
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +96,7 @@ pub struct SpaceConfig {
     pub name: String,
     pub ui_mode: String,
     pub theme: String,
+    #[serde(default)]
     pub locked: bool,
     pub provider: ProviderConfig,
 }
@@ -140,26 +160,68 @@ impl Default for MediaDecryptConfig {
     }
 }
 
+fn decode_hex_16(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn decode_base64_16(text: &str) -> Option<[u8; 16]> {
+    use base64::{engine::general_purpose, Engine as _};
+    if !(22..=24).contains(&text.len()) {
+        return None;
+    }
+    let decoded = general_purpose::STANDARD
+        .decode(text)
+        .or_else(|_| general_purpose::STANDARD_NO_PAD.decode(text))
+        .ok()?;
+    if decoded.len() != 16 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&decoded);
+    Some(out)
+}
+
 fn parse_decrypt_16_bytes(raw: Option<&str>, label: &str) -> Result<[u8; 16], String> {
     let text = raw
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("启用 AES-CBC 封面解密时必须提供 16 字节 {label}"))?;
     let bytes = text.as_bytes();
-    if bytes.len() != 16 {
-        return Err(format!(
-            "封面解密 {label} 必须为 16 字节（当前 {} 字节）",
-            bytes.len()
-        ));
+    if bytes.len() == 16 {
+        let mut out = [0u8; 16];
+        out.copy_from_slice(bytes);
+        return Ok(out);
     }
-    let mut out = [0u8; 16];
-    out.copy_from_slice(bytes);
-    Ok(out)
+    if let Some(hex) = decode_hex_16(text) {
+        return Ok(hex);
+    }
+    if let Some(b64) = decode_base64_16(text) {
+        return Ok(b64);
+    }
+    Err(format!(
+        "封面解密 {label} 必须为 16 字节原文、32 位十六进制或 Base64 编码（当前 {} 字节）",
+        bytes.len()
+    ))
+}
+
+fn normalize_decrypt_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "none" | "off" | "disabled" => "none".to_string(),
+        "aes-cbc" | "aes-128-cbc" | "aes_cbc" | "aes128cbc" | "cbc" => "aes-cbc".to_string(),
+        other => other.to_string(),
+    }
 }
 
 impl MediaDecryptConfig {
     pub fn resolved_key_iv(&self) -> Option<([u8; 16], [u8; 16])> {
-        if !self.enabled || self.mode != "aes-cbc" {
+        if !self.enabled || normalize_decrypt_mode(&self.mode) != "aes-cbc" {
             return None;
         }
         let key = parse_decrypt_16_bytes(self.key.as_deref(), "key").ok()?;
@@ -222,6 +284,14 @@ impl SourceProfile {
     }
 }
 
+fn valid_standard_endpoint(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains("://")
+        && !path.contains('#')
+        && !path.chars().any(|c| c.is_control())
+}
+
 impl ProviderConfig {
     fn validate(&self) -> Result<(), String> {
         match self {
@@ -233,7 +303,12 @@ impl ProviderConfig {
                 normalize_profile_base(base_url)
                     .ok_or_else(|| "标准内容服务地址需要是不带路径的 HTTP(S) origin".to_string())?;
                 if let Some(value) = auth_header {
-                    if value.len() > 4096 || value.contains(['\r', '\n']) {
+                    let trimmed = value.trim();
+                    if trimmed.len() > 4096
+                        || trimmed
+                            .chars()
+                            .any(|ch| !ch.is_ascii() || ch.is_control())
+                    {
                         return Err("标准内容服务认证头无效".to_string());
                     }
                 }
@@ -243,28 +318,20 @@ impl ProviderConfig {
                     &endpoints.series,
                     &endpoints.play,
                 ] {
-                    if !path.starts_with('/') || path.contains("://") || path.contains(['?', '#']) {
+                    if !valid_standard_endpoint(path) {
                         return Err("标准内容服务接口路径无效".to_string());
                     }
                 }
                 if !endpoints.series.contains("{id}") || !endpoints.play.contains("{id}") {
                     return Err("详情或播放接口需要包含 {id} 占位符".to_string());
                 }
-                if let Some(path) = endpoints.category.as_ref() {
-                    if !path.starts_with('/')
-                        || path.contains("://")
-                        || path.contains(['?', '#'])
-                        || !path.contains("{cate}")
-                    {
+                if let Some(path) = endpoints.category.as_ref().filter(|v| !v.trim().is_empty()) {
+                    if !valid_standard_endpoint(path) || !path.contains("{cate}") {
                         return Err("分类接口需要包含 {cate} 占位符".to_string());
                     }
                 }
-                if let Some(path) = endpoints.rank.as_ref() {
-                    if !path.starts_with('/')
-                        || path.contains("://")
-                        || path.contains(['?', '#'])
-                        || !path.contains("{kind}")
-                    {
+                if let Some(path) = endpoints.rank.as_ref().filter(|v| !v.trim().is_empty()) {
+                    if !valid_standard_endpoint(path) || !path.contains("{kind}") {
                         return Err("排行榜接口需要包含 {kind} 占位符".to_string());
                     }
                 }
@@ -300,30 +367,16 @@ impl ProviderConfig {
                         return Err("账号信任来源不能重复".to_string());
                     }
                 }
-                if !matches!(media_decrypt.mode.as_str(), "none" | "aes-cbc") {
+                let mode = normalize_decrypt_mode(&media_decrypt.mode);
+                if !matches!(mode.as_str(), "none" | "aes-cbc") {
                     return Err("不支持的媒体解密模式".to_string());
                 }
                 if media_decrypt.enabled {
-                    if media_decrypt.mode != "aes-cbc" {
+                    if mode != "aes-cbc" {
                         return Err("启用媒体解密时必须使用 aes-cbc 模式".to_string());
                     }
                     parse_decrypt_16_bytes(media_decrypt.key.as_deref(), "key")?;
                     parse_decrypt_16_bytes(media_decrypt.iv.as_deref(), "iv")?;
-                } else {
-                    if media_decrypt
-                        .key
-                        .as_deref()
-                        .is_some_and(|value| !value.trim().is_empty())
-                    {
-                        parse_decrypt_16_bytes(media_decrypt.key.as_deref(), "key")?;
-                    }
-                    if media_decrypt
-                        .iv
-                        .as_deref()
-                        .is_some_and(|value| !value.trim().is_empty())
-                    {
-                        parse_decrypt_16_bytes(media_decrypt.iv.as_deref(), "iv")?;
-                    }
                 }
             }
         }
@@ -374,33 +427,88 @@ pub fn current_profile() -> Option<SourceProfile> {
 }
 
 impl SourceProfile {
-    fn normalize_in_place(&mut self) {
+    fn normalize_fields(&mut self) {
         for space in &mut self.spaces {
+            space.id = space.id.trim().to_string();
+            space.name = space.name.trim().to_string();
+            space.ui_mode = space.ui_mode.trim().to_ascii_lowercase();
+            space.theme = space.theme.trim().to_ascii_lowercase();
             match &mut space.provider {
-                ProviderConfig::StandardContent { base_url, .. } => {
-                    if let Some(norm) = normalize_profile_base(base_url) {
-                        *base_url = norm;
-                    }
+                ProviderConfig::StandardContent {
+                    base_url,
+                    auth_header,
+                    endpoints,
+                } => {
+                    *base_url = normalize_profile_base(base_url)
+                        .unwrap_or_else(|| base_url.trim().to_string());
+                    *auth_header = auth_header
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_string);
+                    endpoints.home = endpoints.home.trim().to_string();
+                    endpoints.search = endpoints.search.trim().to_string();
+                    endpoints.series = endpoints.series.trim().to_string();
+                    endpoints.play = endpoints.play.trim().to_string();
+                    endpoints.category = endpoints
+                        .category
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_string);
+                    endpoints.rank = endpoints
+                        .rank
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_string);
                 }
                 ProviderConfig::RestPool {
                     fixed_bases,
                     publish_page,
                     trusted_auth_origins,
-                    ..
+                    media_decrypt,
                 } => {
                     for raw in fixed_bases.iter_mut() {
-                        if let Some(norm) = normalize_base(raw) {
-                            *raw = norm;
-                        }
+                        *raw = raw.trim().to_string();
                     }
                     if let Some(page) = publish_page.as_mut() {
-                        let trimmed = page.trim().to_string();
-                        *page = trimmed;
+                        *page = page.trim().to_string();
                     }
                     for raw in trusted_auth_origins.iter_mut() {
-                        if let Some(norm) = normalize_base(raw) {
-                            *raw = norm;
+                        *raw = raw.trim().to_string();
+                    }
+                    media_decrypt.mode = normalize_decrypt_mode(&media_decrypt.mode);
+                }
+            }
+        }
+    }
+
+    fn normalize_in_place(&mut self) {
+        self.normalize_fields();
+        for space in &mut self.spaces {
+            if let ProviderConfig::RestPool {
+                fixed_bases,
+                publish_page,
+                trusted_auth_origins,
+                ..
+            } = &mut space.provider
+            {
+                for raw in fixed_bases.iter_mut() {
+                    if let Some(norm) = normalize_base(raw) {
+                        *raw = norm;
+                    }
+                }
+                if let Some(page) = publish_page.as_mut() {
+                    if let Ok(parsed) = url::Url::parse(page.trim()) {
+                        if parsed.scheme() == "https" {
+                            *page = parsed.to_string();
                         }
+                    }
+                }
+                for raw in trusted_auth_origins.iter_mut() {
+                    if let Some(norm) = normalize_base(raw) {
+                        *raw = norm;
                     }
                 }
             }
@@ -410,21 +518,30 @@ impl SourceProfile {
 
 pub fn bind(dir: &Path) {
     let path = dir.join(PROFILE_FILE);
-    let loaded = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| {
-            let clean = text.trim_start_matches('\u{feff}');
-            serde_json::from_str::<SourceProfile>(clean).ok()
-        })
-        .and_then(|mut profile| {
-            if profile.validate().is_ok() {
-                profile.normalize_in_place();
-                Some(profile)
-            } else {
-                None
-            }
-        });
-    set_profile(loaded);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(_) => {
+            set_profile(None);
+            return;
+        }
+    };
+    let clean = raw.trim_start_matches('\u{feff}');
+    let mut profile = match serde_json::from_str::<SourceProfile>(clean) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[guoplay] persisted source-profile.json parse failed: {e}");
+            set_profile(None);
+            return;
+        }
+    };
+    profile.normalize_fields();
+    if let Err(e) = profile.validate() {
+        eprintln!("[guoplay] persisted source-profile.json validation failed: {e}");
+        set_profile(None);
+        return;
+    }
+    profile.normalize_in_place();
+    set_profile(Some(profile));
 }
 
 fn remove_space_lock_and_session(space_dir: &Path) {
@@ -454,6 +571,7 @@ pub fn import_json(dir: &Path, text: &str) -> Result<(), String> {
             e
         )
     })?;
+    profile.normalize_fields();
     profile.validate()?;
     profile.normalize_in_place();
     let prev_profile = current_profile();
@@ -536,6 +654,34 @@ mod tests {
         let profile: SourceProfile =
             serde_json::from_str(include_str!("../../source-profile.example.json")).unwrap();
         assert!(profile.validate().is_ok());
+
+        // 允许静态查询参数接口，但拒绝协议相对路径与 fragment
+        let mut query_ok = sample();
+        query_ok.spaces[0].provider = ProviderConfig::StandardContent {
+            base_url: "http://127.0.0.1:8787".to_string(),
+            auth_header: None,
+            endpoints: StandardEndpoints {
+                home: "/api/vod?ac=list".to_string(),
+                search: "/api/vod?ac=search&wd={q}".to_string(),
+                series: "/api/vod?ac=detail&ids={id}".to_string(),
+                play: "/api/play?id={id}".to_string(),
+                category: Some("/api/vod?ac=list&t={cate}".to_string()),
+                rank: Some("/api/vod?ac=rank&kind={kind}".to_string()),
+            },
+        };
+        assert!(query_ok.validate().is_ok());
+
+        let mut proto_rel = query_ok.clone();
+        if let ProviderConfig::StandardContent { endpoints, .. } = &mut proto_rel.spaces[0].provider {
+            endpoints.home = "//evil.example/api".to_string();
+        }
+        assert!(proto_rel.validate().is_err());
+
+        let mut with_frag = query_ok;
+        if let ProviderConfig::StandardContent { endpoints, .. } = &mut with_frag.spaces[0].provider {
+            endpoints.home = "/api/home#frag".to_string();
+        }
+        assert!(with_frag.validate().is_err());
     }
 
     #[test]
@@ -576,6 +722,34 @@ mod tests {
             },
         };
         assert!(profile.validate().is_ok());
+
+        // 允许静态查询参数接口，但拒绝协议相对路径与 fragment
+        let mut query_ok = sample();
+        query_ok.spaces[0].provider = ProviderConfig::StandardContent {
+            base_url: "http://127.0.0.1:8787".to_string(),
+            auth_header: None,
+            endpoints: StandardEndpoints {
+                home: "/api/vod?ac=list".to_string(),
+                search: "/api/vod?ac=search&wd={q}".to_string(),
+                series: "/api/vod?ac=detail&ids={id}".to_string(),
+                play: "/api/play?id={id}".to_string(),
+                category: Some("/api/vod?ac=list&t={cate}".to_string()),
+                rank: Some("/api/vod?ac=rank&kind={kind}".to_string()),
+            },
+        };
+        assert!(query_ok.validate().is_ok());
+
+        let mut proto_rel = query_ok.clone();
+        if let ProviderConfig::StandardContent { endpoints, .. } = &mut proto_rel.spaces[0].provider {
+            endpoints.home = "//evil.example/api".to_string();
+        }
+        assert!(proto_rel.validate().is_err());
+
+        let mut with_frag = query_ok;
+        if let ProviderConfig::StandardContent { endpoints, .. } = &mut with_frag.spaces[0].provider {
+            endpoints.home = "/api/home#frag".to_string();
+        }
+        assert!(with_frag.validate().is_err());
     }
 
     #[test]
@@ -814,5 +988,70 @@ mod tests {
             }
             _ => panic!("expected standard-content"),
         }
+    }
+
+    #[test]
+    fn import_compat_accepts_hex_base64_decrypt_string_version_and_empty_optionals() {
+        let dir = std::env::temp_dir().join(format!(
+            "guoplay-compat-profile-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let hex_key = "30313233343536373839616263646566";
+        let b64_iv = "ZmVkY2JhOTg3NjU0MzIxMA==";
+        let json = format!(
+            r#"\u{{feff}}{{"schemaVersion":"1","spaces":[
+                {{"id":" default ","name":" 默认 ","uiMode":"HALL","theme":"DARK","provider":{{
+                    "type":"standard-content",
+                    "baseUrl":" http://127.0.0.1:8787/ ",
+                    "authHeader":"   ",
+                    "endpoints":{{"home":" /api/home ","search":"/api/search","series":"/api/s/{{id}}","play":"/api/p/{{id}}","category":"","rank":" "}}
+                }}}},
+                {{"id":"priv","name":"隐私","uiMode":"FEED","theme":"AMOLED","locked":true,"provider":{{
+                    "type":"rest-pool",
+                    "fixedBases":[" HTTPS://LINE-1.EXAMPLE:443/ "],
+                    "mediaDecrypt":{{"enabled":true,"mode":"AES-128-CBC","key":"{hex_key}","iv":"{b64_iv}"}}
+                }}}}
+            ]}}"#
+        )
+        .replace(r#"\u{feff}"#, "\u{feff}");
+        import_json(&dir, &json).expect("compat import must succeed");
+        let loaded = current_profile().expect("loaded profile");
+        assert_eq!(loaded.schema_version, 1);
+        assert_eq!(loaded.spaces[0].id, "default");
+        assert_eq!(loaded.spaces[0].name, "默认");
+        assert_eq!(loaded.spaces[0].ui_mode, "hall");
+        assert_eq!(loaded.spaces[0].theme, "dark");
+        assert!(!loaded.spaces[0].locked);
+        match &loaded.spaces[0].provider {
+            ProviderConfig::StandardContent {
+                base_url,
+                auth_header,
+                endpoints,
+            } => {
+                assert_eq!(base_url, "http://127.0.0.1:8787");
+                assert_eq!(*auth_header, None);
+                assert_eq!(endpoints.category, None);
+                assert_eq!(endpoints.rank, None);
+            }
+            _ => panic!("expected standard-content"),
+        }
+        match &loaded.spaces[1].provider {
+            ProviderConfig::RestPool {
+                fixed_bases,
+                media_decrypt,
+                ..
+            } => {
+                assert_eq!(fixed_bases, &vec!["https://line-1.example".to_string()]);
+                assert_eq!(media_decrypt.mode, "aes-cbc");
+                let (key, iv) = media_decrypt.resolved_key_iv().expect("hex/b64 key+iv");
+                assert_eq!(&key, b"0123456789abcdef");
+                assert_eq!(&iv, b"fedcba9876543210");
+            }
+            _ => panic!("expected rest-pool"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

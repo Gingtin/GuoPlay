@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api, fmt } from "../api";
 import { getActiveLineKey } from "../queries";
@@ -264,6 +264,7 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
     if (busy.current || (forcePage === undefined && page >= pages && page > 0)) return;
     const seq = ++reqSeqRef.current;
     busy.current = true;
+    setErr(null);
     setLoading(true);
     try {
       const res = await api.category(cate, next, 20);
@@ -309,11 +310,11 @@ export function ChannelPage({ cate, name, onBack, wide }: { cate: string; name: 
     return () => io.disconnect();
   }, [loadMore, err]);
 
-  const sorted = [...items].sort((a, b) => {
+  const sorted = useMemo(() => [...items].sort((a, b) => {
     if (sort === "最热") return (b.hot || 0) - (a.hot || 0);
     if (sort === "高分") return (b.score || 0) - (a.score || 0);
     return b.id - a.id;
-  });
+  }), [items, sort]);
 
   return (
     <div className="absolute inset-0 bg-bg flex flex-col">

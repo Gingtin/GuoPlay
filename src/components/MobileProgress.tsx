@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { fmtTime } from "../api";
 import { usePlaybackProgress } from "../playbackStore";
 import { IBack, IBoltF, IList, INext, IPauseF, IPlayF } from "../icons";
@@ -21,6 +21,13 @@ function useMobileBarScrub({
   const lastPctRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const pendingPctRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
 
   const barPctAt = (barEl: HTMLElement | null, clientX: number, clientY: number) => {
     const r = barEl?.getBoundingClientRect();
@@ -122,7 +129,8 @@ export function MobileFeedMiniBar({ duration, rotated, paused = false, onInterac
   const { time } = usePlaybackProgress();
   const { barPct, barProps } = useMobileBarScrub({ duration, rotated, onInteract, onSeek, onTrace });
 
-  const barProgress = barPct ?? (duration ? time / duration : 0);
+  const rawProgress = barPct ?? (Number.isFinite(duration) && duration > 0 ? time / duration : 0);
+  const barProgress = Math.max(0, Math.min(1, rawProgress));
 
   return (
     <div className="flex items-center gap-2.5 px-4" style={{ height: 32 }}>
@@ -214,7 +222,8 @@ export function MobileFullscreenControls({
   const { time } = usePlaybackProgress();
   const { barPct, barProps } = useMobileBarScrub({ duration, rotated, onInteract, onSeek, onTrace });
 
-  const barProgress = barPct ?? (duration ? time / duration : 0);
+  const rawProgress = barPct ?? (Number.isFinite(duration) && duration > 0 ? time / duration : 0);
+  const barProgress = Math.max(0, Math.min(1, rawProgress));
   const visClass = visible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none";
 
   return (

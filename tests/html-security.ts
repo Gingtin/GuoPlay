@@ -209,7 +209,7 @@ for (const [i, attack] of attacks.entries()) {
     try {
       (window as unknown as { __guoplayAudit: number }).__guoplayAudit = 0;
       fixture.innerHTML = sanitizeHtml(attack);
-      assert(!fixture.querySelector("svg,math,script,iframe,object,embed"), "active tag survived");
+      assert(!fixture.querySelector("svg,math,script,iframe,object,embed,style,form,input"), "active tag survived");
       for (const el of fixture.querySelectorAll("*")) {
         for (const attr of el.attributes) {
           assert(!/^(on|xlink:)/i.test(attr.name), `unsafe attribute: ${attr.name}`);

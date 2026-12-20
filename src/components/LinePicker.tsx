@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   hostOf,
@@ -10,7 +10,7 @@ import {
 } from "../api";
 import { useStoreFields } from "../store";
 import { Modal, Sheet } from "./ui";
-import { ICheck, IClose, IRefresh, ISettings } from "../icons";
+import { ICheck, IClose, IRefresh } from "../icons";
 
 type ProbeMap = Record<string, LineProbe>;
 
@@ -240,7 +240,7 @@ function Row({
 
 /* 线路选择：桌面居中弹窗，移动端底部抽屉 */
 export default function LinePicker({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { toast, user, syncActiveLine } = useStoreFields("toast", "user", "syncActiveLine");
+  const { toast, user, syncActiveLine, sourceEpoch } = useStoreFields("toast", "user", "syncActiveLine", "sourceEpoch");
   const [state, setState] = useState<LineState | null>(null);
   const [mirrors, setMirrors] = useState<LineItem[] | null>(null);
   const [mirrorErr, setMirrorErr] = useState("");
@@ -251,6 +251,22 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
   const [resetting, setResetting] = useState(false);
   const [fetchedAtMs, setFetchedAtMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const reqSeqRef = useRef(0);
+  const mirrorsRef = useRef<LineItem[] | null>(null);
+  mirrorsRef.current = mirrors;
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  useEffect(() => {
+    setMirrors(null);
+    setProbes({});
+    setMirrorErr("");
+    reqSeqRef.current += 1;
+  }, [sourceEpoch]);
+
+  useEffect(() => () => {
+    reqSeqRef.current += 1;
+  }, []);
 
   const applyState = (next: LineState) => {
     const ts = Date.now();
@@ -272,38 +288,52 @@ export default function LinePicker({ open, onClose }: { open: boolean; onClose: 
   };
 
   const readState = () => {
-    api.lineState().then(applyState).catch((e) => toast((e as Error).message || "读取线路失败", "info"));
+    const seq = ++reqSeqRef.current;
+    api.lineState()
+      .then((next) => {
+        if (seq === reqSeqRef.current && openRef.current) applyState(next);
+      })
+      .catch((e) => {
+        if (seq === reqSeqRef.current && openRef.current) toast((e as Error).message || "读取线路失败", "info");
+      });
   };
 
   const readMirrors = async () => {
+    const seq = reqSeqRef.current;
     setLoadingMirrors(true);
     setMirrorErr("");
     try {
       const res = await api.lineMirrors();
+      if (seq !== reqSeqRef.current) return;
       setMirrors(res?.items || []);
       setFetchedAtMs(Date.now());
       setNowMs(Date.now());
     } catch (e) {
+      if (seq !== reqSeqRef.current) return;
       setMirrors((prev) => prev || []);
       setMirrorErr((e as Error).message || "镜像线路获取失败");
     } finally {
-      setLoadingMirrors(false);
+      if (seq === reqSeqRef.current) setLoadingMirrors(false);
     }
   };
 
   /* 打开弹窗读取最新健康状态，镜像优先用缓存，缺失再拉取 */
   useEffect(() => {
     if (!open) return;
+    const seq = ++reqSeqRef.current;
     api.lineState()
       .then((next) => {
+        if (seq !== reqSeqRef.current) return;
         applyState(next);
-        if (mirrors === null && !(next.mirrors && next.mirrors.length > 0)) {
+        if (mirrorsRef.current === null && !(next.mirrors && next.mirrors.length > 0)) {
           void readMirrors();
         }
       })
-      .catch((e) => toast((e as Error).message || "读取线路失败", "info"));
+      .catch((e) => {
+        if (seq === reqSeqRef.current) toast((e as Error).message || "读取线路失败", "info");
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, sourceEpoch]);
 
   const fixedSorted = useMemo(
     () => sortItemsByHealth(state?.fixed || [], nowMs, fetchedAtMs),

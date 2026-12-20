@@ -14,6 +14,16 @@ export default function LoginModal() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const userInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const submitSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitSeqRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!loginOpen) {
@@ -28,20 +38,23 @@ export default function LoginModal() {
   const submit = async () => {
     if (!restPoolAvailable) { setErr("当前空间不支持账号登录"); return; }
     if (!username.trim() || !password) { setErr("请输入账号与密码"); return; }
+    const reqCycle = ++submitSeqRef.current;
     setBusy(true);
     setErr("");
     try {
       const res = mode === "login"
         ? await api.login(username.trim(), password)
         : await api.register(username.trim(), password, email.trim());
+      if (!mountedRef.current || reqCycle !== submitSeqRef.current) return;
       setUser(res.user as User);
       setPassword("");
       setLoginOpen(false);
       toast(mode === "login" ? `欢迎回来，${(res.user as User)?.nickname || username}` : "注册成功", "ok");
     } catch (e) {
+      if (!mountedRef.current || reqCycle !== submitSeqRef.current) return;
       setErr((e as Error).message || "操作失败");
     } finally {
-      setBusy(false);
+      if (mountedRef.current && reqCycle === submitSeqRef.current) setBusy(false);
     }
   };
 
@@ -58,7 +71,7 @@ export default function LoginModal() {
 
       <div className="flex bg-s4 rounded-(--r-ctl) p-1 mb-3">
         {([["login", "登录"], ["register", "注册"]] as const).map(([k, l]) => (
-          <button key={k} onClick={() => { setMode(k); setErr(""); }}
+          <button key={k} onClick={() => { setMode(k); setPassword(""); setErr(""); }}
             className={`flex-1 h-8 rounded-(--r-ctl) text-[12px] font-semibold pressable ${mode === k ? "bg-primary text-on-primary" : "text-mut"}`}>{l}</button>
         ))}
       </div>

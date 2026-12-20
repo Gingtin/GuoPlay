@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api, APP_VERSION, hostOf, logLine, platform, type CacheStats, type SourceProfileSpace, type UpdateInfo } from "../api";
 import { useStore } from "../store";
@@ -47,7 +47,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
     strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity, toast,
     autoNext, setAutoNext, screenDim, setScreenDim, sleepTimerMinutes, sleepTimerDeadline, setSleepTimer,
     exportUserData, importUserData, lineBase, syncActiveLine, playbackRate,
-    sourceProfile, importSourceProfile: importProfileAction, setSpacePin, activeSpaceId,
+    sourceProfile, importSourceProfile: importProfileAction, setSpacePin, activeSpaceId, restPoolAvailable,
   } = useStore(
     useShallow((s) => ({
       theme: s.theme,
@@ -78,6 +78,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
       importSourceProfile: s.importSourceProfile,
       setSpacePin: s.setSpacePin,
       activeSpaceId: s.activeSpaceId,
+      restPoolAvailable: s.restPoolAvailable,
     })),
   );
 
@@ -101,6 +102,8 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importFileName, setImportFileName] = useState("");
+  const [importReading, setImportReading] = useState(false);
+  const [importErr, setImportErr] = useState("");
   const [lineOpen, setLineOpen] = useState(false);
   const [spaceModal, setSpaceModal] = useState<{ id: string; intent: "switch" | "setpin" } | null>(null);
   const [pinModalSpace, setPinModalSpace] = useState<SourceProfileSpace | null>(null);
@@ -121,10 +124,19 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
   const [copyingLog, setCopyingLog] = useState(false);
   const activeSpace = sourceProfile?.spaces.find((space) => space.id === activeSpaceId);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const readLine = () => {
-    api.lineState().then((s) => syncActiveLine(s.base, { clearCaches: false })).catch(() => {});
+    if (!restPoolAvailable && !sourceProfile?.configured) return;
+    api.lineState()
+      .then((s) => { if (mountedRef.current && s.base) syncActiveLine(s.base, { clearCaches: false }); })
+      .catch(() => {});
   };
-  useEffect(readLine, [syncActiveLine]);
+  useEffect(readLine, [syncActiveLine, restPoolAvailable, sourceProfile?.configured]);
   useEffect(() => { void initPlaybackLog(); }, []);
 
   const loadCacheStats = async () => {
@@ -361,6 +373,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                   </div>
                   <input
                     type="range"
+                    aria-label="夜间微光护眼调光"
                     min="0"
                     max="0.65"
                     step="0.05"
@@ -474,9 +487,9 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
               <RowIcon tone="purple"><ILockF size={15} /></RowIcon>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] text-on font-medium">{activeSpace?.name || "默认片库"}</div>
-                <div className="text-[10.5px] text-mut mt-0.5">
+                <div className="text-[10.5px] text-mut mt-0.5 truncate">
                   {sourceProfile?.configured
-                    ? `影院片库 · ${activeSpace?.theme === "amoled" ? "纯黑主题" : activeSpace?.theme === "light" ? "浅色主题" : "深色主题"}`
+                    ? `${activeSpace?.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · ${activeSpace?.uiMode === "feed" ? "沉浸刷剧" : "影院大厅"} · ${activeSpace?.theme === "amoled" ? "纯黑主题" : activeSpace?.theme === "light" ? "浅色主题" : "深色主题"}`
                     : "尚未导入数据源"}
                 </div>
               </div>
@@ -503,8 +516,11 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                     </span>
                     <span className="flex-1 min-w-0">
                       <span className="block text-[12.5px] font-semibold text-on truncate">{space.name}</span>
-                      <span className="block text-[10.5px] text-mut mt-0.5">
-                        {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"} · {space.locked ? space.pinSet ? "已设置 PIN" : "待设置 PIN" : "无密码锁"}
+                      <span className="block text-[10.5px] text-mut mt-0.5 truncate">
+                        {space.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"}
+                        {space.baseUrl ? ` · ${hostOf(space.baseUrl)}` : space.lineCount > 0 ? ` · ${space.lineCount} 条线路` : ""}
+                        {" · "}
+                        {space.locked ? space.pinSet ? "已设置 PIN" : "待设置 PIN" : "无密码锁"}
                       </span>
                     </span>
                     {active ? <ICheck size={16} className="text-primary shrink-0" /> : (
@@ -537,7 +553,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 <div className="flex-1 min-w-0">
                   <div className="text-[12.5px] text-on font-medium">外部数据源配置</div>
                   <div className="text-[10.5px] text-mut mt-0.5 truncate">
-                    {`${activeSpace?.name || "默认片库"} · ${activeSpace?.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"}`}
+                    {`${sourceProfile.spaces.length} 个空间 · ${activeSpace?.providerType === "standard-content" ? "标准内容服务" : "多线路容灾"}${activeSpace?.baseUrl ? ` · ${hostOf(activeSpace.baseUrl)}` : activeSpace?.lineCount ? ` · ${activeSpace.lineCount} 条线路` : ""}`}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -562,14 +578,16 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
           )}
 
           <SettingsSection title="网络与安全">
-            <button onClick={() => setLineOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
-              <RowIcon tone="green"><IBoltF size={15} /></RowIcon>
-              <div className="flex-1 min-w-0">
-                <div className="text-[12.5px] text-on font-medium">线路</div>
-                <div className="text-[10.5px] text-mut truncate">{lineBase ? hostOf(lineBase) : sourceProfile?.configured ? "尚未设置线路" : "请先导入数据源"}</div>
-              </div>
-              <IChevR size={15} className="text-mut" />
-            </button>
+            {restPoolAvailable && (
+              <button onClick={() => setLineOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left pressable">
+                <RowIcon tone="green"><IBoltF size={15} /></RowIcon>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[12.5px] text-on font-medium">线路</div>
+                  <div className="text-[10.5px] text-mut truncate">{lineBase ? hostOf(lineBase) : "尚未设置线路"}</div>
+                </div>
+                <IChevR size={15} className="text-mut" />
+              </button>
+            )}
             <div className="flex items-center gap-3 px-3.5 py-3">
               <RowIcon tone="blue"><ILockF size={14} /></RowIcon>
               <div className="flex-1 min-w-0">
@@ -725,7 +743,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 onClick={() => { void submitPinEdit(); }}
                 className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable disabled:opacity-60"
               >
-                {pinBusy ? "保存中…" : "确认修改"}
+                {pinBusy ? "保存中…" : pinModalSpace.pinSet ? "确认修改" : "确认设置"}
               </button>
             </div>
           </div>
@@ -828,19 +846,27 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
+                if (file.size > 1_000_000) {
+                  setSourceFileName("");
+                  setSourceErr("配置文件超过 1 MB 上限，请检查是否选错文件");
+                  toast("配置文件过大", "info");
+                  return;
+                }
                 setSourceReading(true);
                 setSourceErr("");
                 void file.text()
                   .then((txt) => {
+                    if (!mountedRef.current) return;
                     setSourceFileName(file.name);
                     setSourceText(txt.replace(/^\uFEFF/, ""));
                   })
                   .catch(() => {
+                    if (!mountedRef.current) return;
                     setSourceFileName("");
                     setSourceErr("读取配置文件失败，请尝试复制 JSON 文本直接粘贴");
                     toast("读取配置文件失败", "info");
                   })
-                  .finally(() => setSourceReading(false));
+                  .finally(() => { if (mountedRef.current) setSourceReading(false); });
               }}
             />
           </label>
@@ -1004,7 +1030,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
       </Modal>
 
       {/* 导入恢复 Modal（支持粘贴 JSON 与选择 .json 文件） */}
-      <Modal open={importOpen} onClose={() => setImportOpen(false)} width={360}>
+      <Modal open={importOpen} onClose={() => { if (!importReading) setImportOpen(false); }} width={360}>
         <div className="p-5">
           <div className="text-[14.5px] font-bold text-on">导入数据恢复</div>
           <p className="text-[11.5px] text-mut mt-1 leading-relaxed">
@@ -1012,7 +1038,7 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
           </p>
           <label className="mt-3 flex items-center justify-between px-3 py-2 rounded-xl bg-s1 border border-line cursor-pointer hover:bg-s3 transition-colors">
             <span className="text-[11.5px] text-on truncate">
-              {importFileName ? `已选文件：${importFileName}` : "选择本地备份文件 (.json)"}
+              {importReading ? "正在读取文件…" : importFileName ? `已选文件：${importFileName}` : "选择本地备份文件 (.json)"}
             </span>
             <span className="text-[11px] font-semibold text-primary shrink-0 ml-2">浏览文件</span>
             <input
@@ -1023,39 +1049,60 @@ export default function Settings({ onBack, wide }: { onBack: () => void; wide: b
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
+                if (file.size > 2_000_000) {
+                  setImportFileName("");
+                  setImportErr("备份文件超过 2 MB 上限，请检查是否选错文件");
+                  toast("备份文件过大", "info");
+                  return;
+                }
+                setImportReading(true);
+                setImportErr("");
                 void file.text().then((txt) => {
+                  if (!mountedRef.current) return;
                   setImportFileName(file.name);
                   setImportText(txt.replace(/^\uFEFF/, ""));
                 }).catch(() => {
+                  if (!mountedRef.current) return;
                   setImportFileName("");
+                  setImportErr("读取备份文件失败，请尝试复制 JSON 文本直接粘贴");
                   toast("读取备份文件失败", "info");
-                });
+                }).finally(() => { if (mountedRef.current) setImportReading(false); });
               }}
             />
           </label>
           <textarea
             value={importText}
-            onChange={(e) => setImportText(e.target.value)}
+            onChange={(e) => { setImportText(e.target.value); if (importErr) setImportErr(""); }}
             placeholder='粘贴导出的备份内容 {"version":1, "favs":[...], ...}'
             rows={5}
             className="w-full mt-2.5 p-2.5 rounded-xl bg-s1 border border-line text-[11px] text-on placeholder-dim outline-none font-mono"
           />
+          {importErr && (
+            <div role="alert" className="mt-2 rounded-lg bg-s2 border border-line px-2.5 py-2 text-[11.5px] text-danger leading-relaxed break-words">
+              {importErr}
+            </div>
+          )}
           <div className="flex gap-2 mt-4">
-            <button onClick={() => setImportOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable">取消</button>
+            <button type="button" disabled={importReading} onClick={() => setImportOpen(false)} className="flex-1 h-9 rounded-(--r-ctl) bg-s3 border border-line text-[12px] text-on pressable disabled:opacity-50">取消</button>
             <button
+              type="button"
+              disabled={importReading}
               onClick={() => {
-                if (!importText.trim()) { toast("请先选择或粘贴备份内容", "info"); return; }
+                if (!importText.trim()) { setImportErr("请先选择或粘贴备份内容"); toast("请先选择或粘贴备份内容", "info"); return; }
                 const res = importUserData(importText);
                 if (res.ok) {
+                  setImportErr("");
                   setImportOpen(false);
                   toast(res.count > 0 ? `成功恢复并合并 ${res.count} 条记录` : "备份中无可新增或更新的记录", res.count > 0 ? "ok" : "info");
                 } else {
-                  toast(res.error || "备份数据解析失败，请检查格式", "info");
+                  const msg = res.error || "备份数据解析失败，请检查格式";
+                  setImportErr(msg);
+                  toast(msg, "info");
                 }
               }}
-              className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable"
+              className="flex-1 h-9 rounded-(--r-ctl) bg-primary text-[12px] font-bold text-on-primary pressable disabled:opacity-60"
             >
-              确定导入
+              {importReading ? "读取中…" : "确定导入"}
             </button>
           </div>
         </div>

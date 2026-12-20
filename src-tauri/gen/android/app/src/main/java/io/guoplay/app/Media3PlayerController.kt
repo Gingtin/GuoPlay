@@ -343,8 +343,8 @@ class Media3PlayerController(
       )
       .build()
     val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-      .setConnectTimeoutMs(10_000)
-      .setReadTimeoutMs(15_000)
+      .setConnectTimeoutMs(15_000)
+      .setReadTimeoutMs(35_000)
       .setAllowCrossProtocolRedirects(false)
     val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
     val shouldHandleFocus = !pendingMuted

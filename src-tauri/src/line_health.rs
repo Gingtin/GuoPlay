@@ -1441,7 +1441,17 @@ pub fn reset_spaces_for_profile_import(app_data_dir: &Path) {
             let dir = entry.path();
             if dir.is_dir() {
                 let _ = std::fs::remove_file(dir.join("line_health.json"));
-                let _ = std::fs::remove_file(dir.join("line_health.json.tmp"));
+                if let Ok(files) = std::fs::read_dir(&dir) {
+                    for file in files.flatten() {
+                        if file
+                            .file_name()
+                            .to_str()
+                            .is_some_and(|name| name.starts_with("line_health.json.tmp"))
+                        {
+                            let _ = std::fs::remove_file(file.path());
+                        }
+                    }
+                }
             }
         }
     }
@@ -2011,9 +2021,13 @@ mod tests {
         record_success("https://old-a.example", 42.0);
         crate::net::set_base_silent("https://old-a.example").unwrap();
         assert!(space_dir.join("line_base.txt").exists());
+        let stale_tmp = space_dir.join("line_health.json.tmp.123.1");
+        std::fs::write(&stale_tmp, b"{}").unwrap();
+        assert!(stale_tmp.exists());
 
         crate::source_profile::import_json(&dir, profile_b).unwrap();
         reset_spaces_for_profile_import(&dir);
+        assert!(!stale_tmp.exists());
         crate::net::reset_space_bases_for_profile_import(&dir);
         crate::space::reset_to_default();
         let next_space_dir = crate::space::space_dir("default").unwrap();

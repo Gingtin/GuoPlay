@@ -121,12 +121,12 @@ pub async fn source_profile_import(
     state: State<'_, Api>,
     text: String,
 ) -> Result<Value, String> {
-    let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
+    let switch_guard = SPACE_SWITCH_LOCK.lock().await;
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let previous_base = base();
     let had_session = state.session.token(&previous_base).is_some();
     crate::source_profile::import_json(&dir, &text)?;
-    bump_space_epoch();
+    let imported_epoch = bump_space_epoch();
     state.session.clear();
     crate::session::reset_spaces_for_profile_import(&dir);
     crate::space::reset_to_default();
@@ -134,19 +134,33 @@ pub async fn source_profile_import(
     crate::net::reset_space_bases_for_profile_import(&dir);
     clear_prewarm_cache();
     state.bind_space_runtime()?;
-    if base().is_empty() && crate::space::publish_page().is_some() {
-        let mirrors = crate::lines::ensure_mirrors_cached().await;
-        if let Some(first) = mirrors.first() {
-            let _ = crate::net::set_base_silent(first);
-        }
-    }
-    let next = base();
+    // 先清理旧缓存与 HTTP 客户端，避免后续拉取镜像复用旧配置的连接/DNS 缓存。
     crate::media::clear_caches();
     crate::net::refresh_all_clients();
+    let next = base();
+    let imported_space = crate::space::active_space_id();
+    let should_fetch_mirrors = next.is_empty() && crate::space::publish_page().is_some();
     if previous_base != next {
         crate::net::emit_line_changed(&previous_base, &next, "source_profile", had_session);
     }
     emit_space_changed(&app, had_session);
+    drop(switch_guard);
+    if should_fetch_mirrors {
+        let mirrors = crate::lines::ensure_mirrors_cached().await;
+        if let Some(first) = mirrors.first() {
+            let _guard = SPACE_SWITCH_LOCK.lock().await;
+            if current_space_epoch() == imported_epoch
+                && crate::space::active_space_id() == imported_space
+                && base().is_empty()
+                && crate::net::set_base_silent(first).is_ok()
+            {
+                let resolved = base();
+                if !resolved.is_empty() {
+                    crate::net::emit_line_changed(&next, &resolved, "source_profile", false);
+                }
+            }
+        }
+    }
     Ok(crate::space::state_value())
 }
 
@@ -157,8 +171,15 @@ pub async fn space_switch(
     space_id: String,
     pin: Option<String>,
 ) -> Result<Value, String> {
+    let pre_epoch = current_space_epoch();
+    let validate_space = space_id.clone();
+    tokio::task::spawn_blocking(move || crate::space::validate_switch(&validate_space, pin.as_deref()))
+        .await
+        .map_err(|_| "空间验证任务异常".to_string())??;
     let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
-    crate::space::validate_switch(&space_id, pin.as_deref())?;
+    if current_space_epoch() != pre_epoch {
+        return Err("空间配置已变更，请重试".to_string());
+    }
     let previous_id = crate::space::active_space_id();
     if previous_id == space_id {
         return Ok(crate::space::state_value());
@@ -185,7 +206,12 @@ pub async fn space_set_pin(
     pin: String,
     current_pin: Option<String>,
 ) -> Result<Value, String> {
-    crate::space::set_pin(&space_id, &pin, current_pin.as_deref())?;
+    let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
+    tokio::task::spawn_blocking(move || {
+        crate::space::set_pin(&space_id, &pin, current_pin.as_deref())
+    })
+    .await
+    .map_err(|_| "保存空间密码任务异常".to_string())??;
     Ok(crate::space::state_value())
 }
 
@@ -266,6 +292,7 @@ fn ensure_rest_pool_space() -> Result<(), String> {
 /// 手动切换线路：立即生效并原子落盘，跨站清空登录态并广播 `line:changed`。
 #[tauri::command]
 pub async fn line_set(state: State<'_, Api>, url: String) -> Result<String, String> {
+    let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
     ensure_rest_pool_space()?;
     let (previous, next) = crate::net::set_base_silent(&url)?;
     if previous != next {
@@ -283,6 +310,8 @@ pub async fn line_failover(
     failed_url: Option<String>,
     reason: Option<String>,
 ) -> Result<Value, String> {
+    let request_space = crate::space::active_space_id();
+    let request_epoch = current_space_epoch();
     ensure_rest_pool_space()?;
     let previous = base();
     let exclude = failed_url
@@ -311,6 +340,14 @@ pub async fn line_failover(
         .into_iter()
         .next()
         .ok_or_else(|| "暂无其他可用备用线路".to_string())?;
+    let _switch_guard = SPACE_SWITCH_LOCK.lock().await;
+    if current_space_epoch() != request_epoch
+        || crate::space::active_space_id() != request_space
+        || base() != previous
+    {
+        return Err("当前空间或线路已切换，请重试".to_string());
+    }
+    ensure_rest_pool_space()?;
     let (prev, next) = crate::net::set_base_silent(&best.origin)?;
     let had_session = state.session.token(&prev).is_some();
     let changed = prev != next;
@@ -811,17 +848,26 @@ pub async fn api_video(state: State<'_, Api>, id: i64) -> Result<Value, String> 
 fn normalize_play_info(info: &mut Value, id: i64, ep: u32) {
     fn non_empty(v: Option<&Value>) -> Option<String> {
         v.and_then(|x| x.as_str())
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     }
-    let main = non_empty(info.get("streams").and_then(|s| s.get("main")));
+    let main = non_empty(info.get("streams").and_then(|s| s.get("main")))
+        .or_else(|| non_empty(info.get("play_url")))
+        .or_else(|| non_empty(info.get("hls_url")))
+        .or_else(|| non_empty(info.get("url")))
+        .or_else(|| non_empty(info.get("src")));
     let hevc = non_empty(info.get("streams").and_then(|s| s.get("hevc")));
+    let preview = non_empty(info.get("streams").and_then(|s| s.get("preview")));
     let Some(obj) = info.as_object_mut() else { return };
-    for (field, stream) in [("video_url", main), ("video_url_hevc", hevc)] {
-        if let Some(url) = stream {
-            if non_empty(obj.get(field)).is_none() {
-                obj.insert(field.into(), json!(url));
-            }
+    if let Some(url) = main.or(preview) {
+        if non_empty(obj.get("video_url")).is_none() {
+            obj.insert("video_url".into(), json!(url));
+        }
+    }
+    if let Some(url) = hevc {
+        if non_empty(obj.get("video_url_hevc")).is_none() {
+            obj.insert("video_url_hevc".into(), json!(url));
         }
     }
     obj.entry("id").or_insert_with(|| json!(id));
@@ -831,11 +877,21 @@ fn normalize_play_info(info: &mut Value, id: i64, ep: u32) {
 pub(crate) fn has_play_url(info: &Value) -> bool {
     [
         info.get("video_url").and_then(Value::as_str),
-        info.get("streams").and_then(|streams| streams.get("main")).and_then(Value::as_str),
+        info.get("video_url_hevc").and_then(Value::as_str),
+        info.get("play_url").and_then(Value::as_str),
+        info.get("hls_url").and_then(Value::as_str),
+        info.get("url").and_then(Value::as_str),
+        info.get("src").and_then(Value::as_str),
+        info.get("streams")
+            .and_then(|streams| streams.get("main"))
+            .and_then(Value::as_str),
+        info.get("streams")
+            .and_then(|streams| streams.get("hevc"))
+            .and_then(Value::as_str),
     ]
     .into_iter()
     .flatten()
-    .any(|url| !url.is_empty())
+    .any(|url| !url.trim().is_empty())
 }
 
 #[tauri::command]
