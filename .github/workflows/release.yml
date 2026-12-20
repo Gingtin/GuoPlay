@@ -70,8 +70,16 @@ jobs:
         run: |
           pnpm test:space-ui
           pnpm test:api-loading
-          pnpm test:fixtures
+          pnpm test:fixtures --output test-results/fixtures-release
           pnpm test:playback --output test-results/playback-release
+      - name: 失败时上传回归产物
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-verify-artifacts
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn
       - name: Rust Clippy 门禁
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Rust 单元测试

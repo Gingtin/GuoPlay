@@ -66,11 +66,20 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const pageErrors = [];
+    const consoleErrors = [];
     const external = [];
+    const localMockProxy = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
     await context.route("**/*", (route) => {
       const url = new URL(route.request().url());
       if (url.origin === origin) return route.continue();
+      if (url.origin === "http://127.0.0.1:18080") {
+        localMockProxy.push(url.href);
+        return route.abort("blockedbyclient");
+      }
       external.push(url.href);
       return route.abort("blockedbyclient");
     });
@@ -88,6 +97,7 @@ try {
           const raw = await page.locator("#results").textContent();
           const parsed = JSON.parse(raw || "{}");
           entry.result = parsed;
+          entry.localMockProxyRequests = localMockProxy.length;
           assert.equal(parsed.failed, 0, parsed.error || `${name} reported ${parsed.failed} failure(s)`);
           assert(Number(parsed.passed) > 0, `${name} reported 0 passed checks`);
           assert.deepEqual(pageErrors, [], `Browser script errors in ${name}`);
@@ -101,7 +111,11 @@ try {
     } catch (error) {
       entry.status = "failed";
       entry.error = error.message;
+      entry.pageErrors = pageErrors;
+      entry.consoleErrors = consoleErrors;
       console.error(`FAIL ${name}: ${error.message}`);
+      if (pageErrors.length) console.error(`  pageErrors: ${pageErrors.join(" | ")}`);
+      if (consoleErrors.length) console.error(`  consoleErrors: ${consoleErrors.join(" | ")}`);
     } finally {
       await withTimeout(context.close(), 5000, "context.close").catch(() => {});
     }

@@ -16,6 +16,7 @@ if (args.help) {
 const output = await mkdtemp(join(tmpdir(), "guoplay-space-ui-"));
 const checks = [];
 let vite, browser, deadline;
+const diagErrors = [], diagConsole = [], diagHttp = [];
 async function withTimeout(promise, ms, label) {
   let timer;
   const target = Promise.resolve(promise);
@@ -51,7 +52,13 @@ try {
     external.push(url.href);
     return route.abort("blockedbyclient");
   });
-  page.on("pageerror", error => errors.push(error.message));
+  page.on("pageerror", error => { errors.push(error.message); diagErrors.push(error.message); });
+  page.on("console", msg => {
+    if (msg.type() === "error" || msg.type() === "warning") diagConsole.push(`${msg.type()}: ${msg.text()}`);
+  });
+  page.on("response", res => {
+    if (res.status() >= 400) diagHttp.push(`${res.status()} ${res.url()}`);
+  });
 
   await page.goto(origin);
   await page.getByText("尚未导入数据源", { exact: true }).waitFor();
@@ -274,8 +281,14 @@ try {
     new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Space UI checks timed out after 120000ms")), 120000); }),
   ]);
 } catch (error) {
-  await writeFile(join(output, "failure.txt"), String(error?.stack || error) + "\n").catch(() => {});
-  console.error(error);
+  const details = [
+    String(error?.stack || error),
+    diagErrors.length ? `pageErrors:\n${diagErrors.join("\n")}` : "",
+    diagHttp.length ? `httpErrors:\n${diagHttp.join("\n")}` : "",
+    diagConsole.length ? `console:\n${diagConsole.join("\n")}` : "",
+  ].filter(Boolean).join("\n\n") + "\n";
+  await writeFile(join(output, "failure.txt"), details).catch(() => {});
+  console.error(details);
   console.error(`Artifacts: ${output}`);
   process.exitCode = 1;
 } finally {
