@@ -93,10 +93,21 @@ pub fn activate(space_id: &str) -> Result<(), String> {
 }
 
 pub fn reset_to_default() {
+    let preserved_locked_ids: std::collections::HashSet<String> =
+        crate::source_profile::current_profile()
+            .map(|profile| {
+                profile
+                    .spaces
+                    .into_iter()
+                    .filter(|space| space.locked && pin_exists(&space.id))
+                    .map(|space| space.id)
+                    .collect()
+            })
+            .unwrap_or_default();
     PIN_THROTTLE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .clear();
+        .retain(|space_id, _| preserved_locked_ids.contains(space_id));
     let _ = activate(DEFAULT_SPACE);
 }
 
@@ -393,5 +404,45 @@ mod tests {
         set_pin("private", "5678", Some("1234")).unwrap();
         assert!(validate_switch("private", Some("1234")).is_err());
         assert!(validate_switch("private", Some("5678")).is_ok());
+    }
+
+    #[test]
+    fn reset_to_default_preserves_pin_throttle_for_locked_space_with_pin() {
+        let dir = std::env::temp_dir().join(format!("guoplay-space-throttle-{}", std::process::id()));
+        let _guard = test_runtime_guard(dir.clone());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::source_profile::import_json(
+            &dir,
+            include_str!("../../source-profile.example.json"),
+        )
+        .unwrap();
+        bind(&dir);
+        set_pin("private", "1234", None).unwrap();
+
+        for _ in 0..PIN_FREE_ATTEMPTS {
+            assert!(validate_switch("private", Some("0000")).is_err());
+        }
+        assert!(check_pin_throttle("private").is_err());
+
+        // Re-importing profile while locked space keeps pin.json must NOT clear its lockout throttle.
+        crate::source_profile::import_json(
+            &dir,
+            include_str!("../../source-profile.example.json"),
+        )
+        .unwrap();
+        reset_to_default();
+        assert!(check_pin_throttle("private").is_err());
+
+        // Removing the lock clears throttle for that space.
+        let mut unlocked: SourceProfile =
+            serde_json::from_str(include_str!("../../source-profile.example.json")).unwrap();
+        if let Some(private) = unlocked.spaces.iter_mut().find(|s| s.id == "private") {
+            private.locked = false;
+        }
+        crate::source_profile::import_json(&dir, &serde_json::to_string(&unlocked).unwrap())
+            .unwrap();
+        reset_to_default();
+        assert!(check_pin_throttle("private").is_ok());
     }
 }

@@ -43,6 +43,14 @@ export type MediaSessionOptions = {
   onSeekTo: (target: number) => void;
 };
 
+/** 清理系统媒体会话元数据与播放状态（用于切空间或退出播放时防隐私残留）。 */
+export function clearMediaSession(): void {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+  const ms = navigator.mediaSession;
+  try { ms.metadata = null; } catch { /* ignore */ }
+  try { ms.playbackState = "none"; } catch { /* ignore */ }
+}
+
 /**
  * 统一封装系统媒体会话控制（navigator.mediaSession）、屏幕常亮与 Android 音频焦点监听。
  * 在不支持的 WebView/浏览器环境下自动平滑降级。
@@ -146,7 +154,7 @@ export function useMediaSession(opts: MediaSessionOptions) {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return undefined;
     const ms = navigator.mediaSession;
     if (!opts.active) {
-      try { ms.playbackState = "none"; } catch { /* ignore */ }
+      clearMediaSession();
       return undefined;
     }
 

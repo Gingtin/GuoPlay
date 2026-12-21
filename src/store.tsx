@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { isStrictSecurity, setStrictSecurity as setHtmlStrictSecurity } from "./html";
 import { cancelContentQueries, clearContentCaches, clearLineScopedCaches, setActiveLineKey, setActiveSourceEpoch, setActiveSpaceKey } from "./queries";
+import { clearMediaSession } from "./hooks/useMediaSession";
 import { playbackProgressStore } from "./playbackStore";
 import type { User } from "./types";
 
@@ -451,6 +452,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
       persistMirror = null;
       profileTransitionSeq += 1;
       void clearContentCaches();
+      clearMediaSession();
       playbackProgressStore.reset();
     }
     const nextTheme = resetRuntime ? theme : (!savedTheme && space?.theme ? space.theme : previous.theme);
@@ -597,7 +599,7 @@ export const useStore: StoreHook = create<Store>((set, get) => ({
         id,
         ep: ep ?? prev?.ep ?? 1,
         t: epChanged ? 0 : (t ?? prev?.t ?? 0),
-        dur: dur ?? prev?.dur ?? 0,
+        dur: epChanged ? (dur ?? 0) : (dur ?? prev?.dur ?? 0),
         at: Date.now(),
       };
       const history = [entry, ...s.history.filter((x) => x.id !== id)].slice(0, 80);

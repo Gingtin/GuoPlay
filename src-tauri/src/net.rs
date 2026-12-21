@@ -1478,18 +1478,24 @@ pub async fn edge(
         && crate::space::active_space_id() == request_space
         && base() == cur
     {
+        let from_host = url::Url::parse(&cur)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned));
+        let to_host = url::Url::parse(&used_origin)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned));
         if should_persist_base {
             let _ = set_base_silent(&used_origin);
             emit_line_changed(&cur, &used_origin, "auto_failover", false);
             crate::playback_log::record(
                 "line.auto_failover",
-                json!({ "from": cur, "to": used_origin }),
+                json!({ "from_host": from_host, "to_host": to_host }),
             );
         } else {
             // 已登录用户只读降级：未修改 BASE 也未清 SessionStore
             crate::playback_log::record(
                 "line.read_fallback",
-                json!({ "from": cur, "to": used_origin }),
+                json!({ "from_host": from_host, "to_host": to_host }),
             );
         }
     }

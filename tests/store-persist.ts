@@ -339,4 +339,33 @@ check("loadPersist sanitizes malformed storage, removes legacy key after save, a
   assert.equal(useStore.getState().sourceEpoch, beforeEpoch + 1, "same line must not bump sourceEpoch");
 });
 
+// 8. addHistory clears stale duration when switching episodes without explicit dur
+check("addHistory resets stale t and dur when episode changes", () => {
+  localStorage.clear();
+  useStore.setState({ history: [] });
+  useStore.getState().addHistory(777, 1, 175, 180);
+  assert.equal(useStore.getState().getProgress(777)?.dur, 180);
+  useStore.getState().addHistory(777, 2);
+  const ep2 = useStore.getState().getProgress(777);
+  assert.equal(ep2?.ep, 2);
+  assert.equal(ep2?.t, 0);
+  assert.equal(ep2?.dur, 0, "episode change without explicit dur must not inherit previous episode duration");
+});
+
+// 9. applySourceProfile clears navigator.mediaSession metadata on space switch / resetRuntime
+check("applySourceProfile clears mediaSession metadata and playbackState on resetRuntime", () => {
+  const nav = g.navigator as Record<string, unknown>;
+  const prevMs = nav.mediaSession;
+  const fakeMs = { metadata: { title: "private-title" } as unknown, playbackState: "playing" };
+  nav.mediaSession = fakeMs;
+  try {
+    useStore.getState().applySourceProfile({ configured: false, activeSpaceId: "default", spaces: [] }, { force: true });
+    assert.equal(fakeMs.metadata, null);
+    assert.equal(fakeMs.playbackState, "none");
+  } finally {
+    if (prevMs === undefined) delete nav.mediaSession;
+    else nav.mediaSession = prevMs;
+  }
+});
+
 console.log(JSON.stringify({ passed: results.length, failed: 0, checks: results }));

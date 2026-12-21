@@ -143,6 +143,13 @@ impl<V: Clone> CachePool<V> {
         self.entries.insert(key, CacheEntry { access: seq, bytes, val });
     }
 
+    #[cfg(test)]
+    fn remove(&mut self, key: &str) {
+        if let Some(prev) = self.entries.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes);
+        }
+    }
+
     fn clear(&mut self) {
         self.entries.clear();
         self.entries.shrink_to_fit();
@@ -225,7 +232,7 @@ fn cover_disk_dir() -> Option<PathBuf> {
 }
 
 fn cover_disk_enabled_for_current_space() -> bool {
-    !crate::space::current_space().is_some_and(|s| s.locked)
+    matches!(crate::space::current_space(), Some(space) if !space.locked)
 }
 
 fn cover_cache_key_hex(
@@ -1030,6 +1037,7 @@ async fn prewarm_bounded_resource(target: &str, origin: &str, captured_epoch: u6
     if !resp.status().is_success() {
         return;
     }
+    let final_url = resp.url().to_string();
     let upstream_ctype = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -1070,7 +1078,7 @@ async fn prewarm_bounded_resource(target: &str, origin: &str, captured_epoch: u6
     }
     if declared_playlist || is_extm3u_prefix(&buf) {
         if let Ok(text) = std::str::from_utf8(&buf) {
-            let rewritten = rewrite_playlist(target, text, origin).into_bytes();
+            let rewritten = rewrite_playlist(&final_url, text, origin).into_bytes();
             let byte_len = rewritten.len();
             cache_put(&PL_CACHE, pl_key, Arc::new(rewritten), byte_len);
         }
@@ -1504,6 +1512,8 @@ struct PlaylistFinishCtx<'a> {
     rewrite_base: &'a str,
     origin: &'a str,
     range_header: Option<&'a str>,
+    is_partial: bool,
+    upstream_content_range: Option<&'a str>,
     is_head: bool,
     captured_epoch: u64,
 }
@@ -1519,6 +1529,8 @@ async fn finish_bounded_playlist_http(
         rewrite_base,
         origin,
         range_header,
+        is_partial,
+        upstream_content_range,
         is_head,
         captured_epoch,
     } = ctx;
@@ -1547,25 +1559,55 @@ async fn finish_bounded_playlist_http(
             let rewritten = rewrite_playlist(rewrite_base, text, origin).into_bytes();
             let byte_len = rewritten.len();
             let arc = Arc::new(rewritten);
-            if crate::api::current_space_epoch() == captured_epoch {
-                cache_put(
-                    &PL_CACHE,
-                    format!("{origin}|{target}"),
-                    arc.clone(),
-                    byte_len,
+            let cacheable = !is_partial && is_extm3u_prefix(&buf);
+            if cacheable {
+                if crate::api::current_space_epoch() == captured_epoch {
+                    cache_put(
+                        &PL_CACHE,
+                        format!("{origin}|{target}"),
+                        arc.clone(),
+                        byte_len,
+                    );
+                }
+                finish_seg_flight(
+                    flight_guard,
+                    Ok(SegFlightOutcome::Cached {
+                        mime: "application/vnd.apple.mpegurl".to_string(),
+                        data: arc.clone(),
+                    }),
+                );
+                return respond_bytes_slice_http(
+                    "application/vnd.apple.mpegurl",
+                    bytes_from_arc(arc),
+                    "public, max-age=3600",
+                    range_header,
+                    is_head,
                 );
             }
-            finish_seg_flight(
-                flight_guard,
-                Ok(SegFlightOutcome::Cached {
-                    mime: "application/vnd.apple.mpegurl".to_string(),
-                    data: arc.clone(),
-                }),
-            );
+            // Partial (206) or non-EXTM3U playlist probes must never poison PL_CACHE or coalesced followers.
+            finish_seg_flight(flight_guard, Ok(SegFlightOutcome::StreamSeparately));
+            if is_partial {
+                let body_bytes = bytes_from_arc(arc);
+                let mut builder = http::Response::builder()
+                    .status(HttpStatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                    .header(header::CONTENT_LENGTH, byte_len.to_string())
+                    .header(header::CACHE_CONTROL, "no-store");
+                if byte_len == buf.len() {
+                    if let Some(cr) = upstream_content_range {
+                        if let Ok(val) = HeaderValue::from_str(cr) {
+                            builder = builder.header(header::CONTENT_RANGE, val);
+                        }
+                    }
+                }
+                return builder
+                    .body(if is_head { empty_body() } else { full_body(body_bytes) })
+                    .unwrap_or_else(|_| http::Response::new(empty_body()));
+            }
             respond_bytes_slice_http(
                 "application/vnd.apple.mpegurl",
                 bytes_from_arc(arc),
-                "public, max-age=3600",
+                "no-store",
                 range_header,
                 is_head,
             )
@@ -1660,6 +1702,8 @@ async fn fetch_seg_http_uncached(
                 rewrite_base: &final_url,
                 origin,
                 range_header,
+                is_partial: status == HttpStatusCode::PARTIAL_CONTENT,
+                upstream_content_range: content_range.as_deref(),
                 is_head,
                 captured_epoch,
             },
@@ -1756,6 +1800,8 @@ async fn fetch_seg_http_uncached(
             rewrite_base: &final_url,
             origin,
             range_header: None,
+            is_partial: false,
+            upstream_content_range: None,
             is_head,
             captured_epoch,
         };
@@ -2769,6 +2815,17 @@ pub(crate) mod tests {
                 .as_nanos()
         );
         let temp_root = std::env::temp_dir().join(unique);
+        struct ProfileGuard(Option<crate::source_profile::SourceProfile>);
+        impl Drop for ProfileGuard {
+            fn drop(&mut self) {
+                let _ = crate::source_profile::swap_profile_for_test(self.0.take());
+            }
+        }
+        let public_profile: crate::source_profile::SourceProfile =
+            serde_json::from_str(include_str!("../../source-profile.example.json")).unwrap();
+        let _profile_guard = ProfileGuard(crate::source_profile::swap_profile_for_test(Some(
+            public_profile,
+        )));
         let prev = IMG_DISK_DIR.read().ok().and_then(|g| g.clone());
         bind_cover_cache_dir(&temp_root);
         let _disk_guard = DiskDirGuard {
@@ -2905,5 +2962,151 @@ pub(crate) mod tests {
         assert_ne!(default_plain, private_plain);
         assert_ne!(private_plain, private_key_a);
         assert_ne!(private_key_a, private_key_b);
+    }
+
+    #[test]
+    fn cover_disk_cache_fails_closed_when_profile_missing_or_locked() {
+        let prev = crate::source_profile::swap_profile_for_test(None);
+        assert!(!cover_disk_enabled_for_current_space());
+
+        let mut locked_default: crate::source_profile::SourceProfile =
+            serde_json::from_str(include_str!("../../source-profile.example.json")).unwrap();
+        locked_default.spaces[0].locked = true;
+        let _ = crate::source_profile::swap_profile_for_test(Some(locked_default));
+        assert!(!cover_disk_enabled_for_current_space());
+
+        let unlocked_default: crate::source_profile::SourceProfile =
+            serde_json::from_str(include_str!("../../source-profile.example.json")).unwrap();
+        let _ = crate::source_profile::swap_profile_for_test(Some(unlocked_default));
+        assert!(cover_disk_enabled_for_current_space());
+
+        let _ = crate::source_profile::swap_profile_for_test(prev);
+    }
+
+    #[tokio::test]
+    async fn partial_playlist_probe_does_not_poison_pl_cache() {
+        use hyper::server::conn::http1;
+        use hyper::service::service_fn;
+        use hyper_util::rt::TokioIo;
+        use std::convert::Infallible;
+
+        let full_manifest = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+        let partial_slice = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\n";
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _port_guard = crate::network_policy::guard_test_upstream_port(port);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let svc = service_fn(move |req: http::Request<hyper::body::Incoming>| async move {
+                        let has_range = req.headers().contains_key(http::header::RANGE);
+                        let (status, body, content_range) = if has_range {
+                            (
+                                HttpStatusCode::PARTIAL_CONTENT,
+                                partial_slice,
+                                Some(format!("bytes 0-{}/{}", partial_slice.len() - 1, full_manifest.len())),
+                            )
+                        } else {
+                            (HttpStatusCode::OK, full_manifest, None)
+                        };
+                        let mut builder = http::Response::builder()
+                            .status(status)
+                            .header(http::header::CONTENT_TYPE, "application/vnd.apple.mpegurl");
+                        if let Some(cr) = content_range {
+                            builder = builder.header(http::header::CONTENT_RANGE, cr);
+                        }
+                        Ok::<_, Infallible>(
+                            builder.body(full_body(Bytes::from_static(body.as_bytes()))).unwrap(),
+                        )
+                    });
+                    let _ = http1::Builder::new().serve_connection(io, svc).await;
+                });
+            }
+        });
+
+        let origin = "http://127.0.0.1:54399";
+        let target = format!("http://127.0.0.1:{port}/stream/no-ext-id");
+        let pl_key = format!("{origin}|{target}");
+        PL_CACHE.lock().unwrap().remove(&pl_key);
+
+        let partial_resp = fetch_seg_http_uncached(&target, origin, Some("bytes=0-39"), false, None).await;
+        assert_eq!(partial_resp.status(), HttpStatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            partial_resp.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert!(cache_get(&PL_CACHE, &pl_key).is_none());
+
+        let full_resp = fetch_seg_http_uncached(&target, origin, None, false, None).await;
+        assert_eq!(full_resp.status(), HttpStatusCode::OK);
+        let cached = cache_get(&PL_CACHE, &pl_key).expect("full manifest cached");
+        let cached_text = std::str::from_utf8(&cached).unwrap();
+        assert!(cached_text.contains("#EXT-X-ENDLIST"));
+
+        PL_CACHE.lock().unwrap().remove(&pl_key);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn prewarm_rewrites_relative_playlist_against_redirected_final_url() {
+        use hyper::server::conn::http1;
+        use hyper::service::service_fn;
+        use hyper_util::rt::TokioIo;
+        use std::convert::Infallible;
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _port_guard = crate::network_policy::guard_test_upstream_port(port);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let svc = service_fn(move |req: http::Request<hyper::body::Incoming>| async move {
+                        if req.uri().path() == "/entry/master.m3u8" {
+                            Ok::<_, Infallible>(
+                                http::Response::builder()
+                                    .status(HttpStatusCode::FOUND)
+                                    .header(http::header::LOCATION, "/cdn/v2/index.m3u8")
+                                    .body(empty_body())
+                                    .unwrap(),
+                            )
+                        } else {
+                            let body = "#EXTM3U\n#EXTINF:4.0,\nchunk-0.ts\n#EXT-X-ENDLIST\n";
+                            Ok::<_, Infallible>(
+                                http::Response::builder()
+                                    .status(HttpStatusCode::OK)
+                                    .header(http::header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                                    .body(full_body(Bytes::from_static(body.as_bytes())))
+                                    .unwrap(),
+                            )
+                        }
+                    });
+                    let _ = http1::Builder::new().serve_connection(io, svc).await;
+                });
+            }
+        });
+
+        let origin = "http://127.0.0.1:54398";
+        let target = format!("http://127.0.0.1:{port}/entry/master.m3u8");
+        let pl_key = format!("{origin}|{target}");
+        PL_CACHE.lock().unwrap().remove(&pl_key);
+
+        prewarm_bounded_resource(&target, origin, crate::api::current_space_epoch()).await;
+        let cached = cache_get(&PL_CACHE, &pl_key).expect("redirected playlist cached");
+        let cached_text = std::str::from_utf8(&cached).unwrap();
+        let expected_seg = enc(&format!("http://127.0.0.1:{port}/cdn/v2/chunk-0.ts"));
+        assert!(cached_text.contains(&expected_seg), "got: {cached_text}");
+
+        PL_CACHE.lock().unwrap().remove(&pl_key);
+        server.abort();
     }
 }

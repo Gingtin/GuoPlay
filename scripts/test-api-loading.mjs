@@ -6,6 +6,12 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
 
+const args = process.argv.slice(2);
+const browserFlagIdx = args.indexOf("--browser-executable");
+const browserExecutable =
+  (browserFlagIdx >= 0 ? args[browserFlagIdx + 1] : undefined) ||
+  process.env.BROWSER_EXECUTABLE ||
+  undefined;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = join(root, "test-results", "api-loading", new Date().toISOString().replace(/[:.]/g, "-"));
 await mkdir(output, { recursive: true });
@@ -31,7 +37,7 @@ try {
   vite = await createServer({ root, server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false } });
   await vite.listen();
   const origin = vite.resolvedUrls.local[0];
-  browser = await chromium.launch({ headless: true, executablePath: process.env.BROWSER_EXECUTABLE || undefined });
+  browser = await chromium.launch({ headless: true, executablePath: browserExecutable });
   page = await browser.newPage({ viewport: { width: 1100, height: 1200 } });
   page.setDefaultTimeout(15000);
   const errors = [];
